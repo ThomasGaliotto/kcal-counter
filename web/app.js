@@ -900,7 +900,8 @@ async function analyze(request, { image, text, caption, queue, pending }) {
     $("analyzing").hidden = true;
     $("error").textContent = err.message;
     $("error").hidden = false;
-    draft = draft || { title: "Repas", items: [], water_ml: 0, ...moment };
+    draft = draft || { title: "Repas", items: [], water_ml: 0, ...moment,
+                       ...(pending ? { queued: pending.id, eaten_at: pending.eaten_at } : {}) };
     renderDraft();
   }
 }
@@ -1183,32 +1184,57 @@ async function flushQueue() {
   renderPending();
 }
 
+// what's kept on the phone: each entry can be analyzed (photo, text), sent again (meal) or deleted
 async function renderPending() {
   const all = await queueAll();
-  const meals = all.filter((q) => q.kind === "meal").length;
-  const toAnalyze = all.filter((q) => q.kind !== "meal");
   const bar = $("pending-bar");
   bar.hidden = !all.length;
+  bar.innerHTML = "";
   if (!all.length) return;
+  const meals = all.filter((q) => q.kind === "meal").length;
+  const toAnalyze = all.length - meals;
   const parts = [];
   if (meals) parts.push(`${plural(meals, "repas")} en attente d'envoi`);
-  if (toAnalyze.length) parts.push(`${toAnalyze.length} repas à analyser`);
-  bar.innerHTML = `⏳ ${parts.join(" · ")}<small>${toAnalyze.length ? "Touche pour analyser" : "Envoi automatique au retour du réseau · touche pour réessayer"}</small>`;
-  bar.onclick = async () => {
-    await flushQueue();
-    const next = (await queueAll()).find((q) => q.kind !== "meal");
-    if (!next) return;
-    const when = new Date(next.eaten_at).toLocaleString("fr-FR", { weekday: "long", hour: "2-digit", minute: "2-digit" });
-    if (next.kind === "photo") {
-      const form = new FormData();
-      form.append("photo", next.blob, "repas.jpg");
-      analyze(() => api("/api/analyze", { method: "POST", body: form }),
-        { image: URL.createObjectURL(next.blob), caption: `📷 Photo prise ${when}`, pending: next });
-    } else {
-      analyze(() => api("/api/analyze-text", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: next.text }) }), { text: next.text, caption: `« ${next.text} » · ${when}`, pending: next });
-    }
-  };
+  if (toAnalyze) parts.push(`${toAnalyze} repas à analyser`);
+  const head = Object.assign(document.createElement("div"), { className: "pending-head" });
+  head.innerHTML = `⏳ ${parts.join(" · ")}<small>${meals ? "Envoi automatique au retour du réseau" : "Gardé sur ton téléphone"}</small>`;
+  bar.append(head);
+  for (const q of all) {
+    const when = new Date(q.eaten_at || q.body?.eaten_at || q.created)
+      .toLocaleString("fr-FR", { weekday: "long", hour: "2-digit", minute: "2-digit" });
+    const label = q.kind === "photo" ? `📷 Photo · ${when}`
+      : q.kind === "text" ? `✍️ « ${q.text} » · ${when}` : `🍽️ ${q.body.title} · ${when}`;
+    const row = Object.assign(document.createElement("div"), { className: "pending-row" });
+    const name = Object.assign(document.createElement("span"), { textContent: label });
+    const go = Object.assign(document.createElement("button"), {
+      type: "button", className: "chip", textContent: q.kind === "meal" ? "Réessayer" : "Analyser" });
+    go.onclick = () => (q.kind === "meal" ? flushQueue() : analyzePending(q));
+    const del = Object.assign(document.createElement("button"), { type: "button", className: "pending-del", textContent: "🗑" });
+    del.setAttribute("aria-label", `Supprimer ${label}`);
+    del.onclick = async () => {
+      const what = q.kind === "photo" ? "cette photo" : q.kind === "text" ? `« ${q.text} »` : `« ${q.body.title} »`;
+      if (!(await confirmBox(`Supprimer ${what} ? Ce repas ne sera pas enregistré.`, { title: "Repas en attente", ok: "Supprimer" }))) return;
+      await queueDel(q.id);
+      renderPending();
+      if (q.kind === "meal") loadDay().catch(() => {});
+    };
+    row.append(name, go, del);
+    bar.append(row);
+  }
+}
+
+async function analyzePending(q) {
+  await flushQueue();
+  const when = new Date(q.eaten_at).toLocaleString("fr-FR", { weekday: "long", hour: "2-digit", minute: "2-digit" });
+  if (q.kind === "photo") {
+    const form = new FormData();
+    form.append("photo", q.blob, "repas.jpg");
+    analyze(() => api("/api/analyze", { method: "POST", body: form }),
+      { image: URL.createObjectURL(q.blob), caption: `📷 Photo prise ${when}`, pending: q });
+  } else {
+    analyze(() => api("/api/analyze-text", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: q.text }) }), { text: q.text, caption: `« ${q.text} » · ${when}`, pending: q });
+  }
 }
 window.addEventListener("online", flushQueue);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") flushQueue(); });
