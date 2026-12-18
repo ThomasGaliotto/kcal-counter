@@ -21,6 +21,35 @@ function dayLabel(iso) {
 const kcalOf = (it) => (Number(it.grams) || 0) * (Number(it.kcal_100g) || 0) / 100;
 const macro = (items, key) => Math.round(items.reduce((s, it) => s + it.grams * (it[key] || 0) / 100, 0));
 
+// Food quality, Yuka-style (computed by the server, see server/quality.py): Nutri-Score A-E, NOVA group 1-4, additives
+const QUALITY_FIELDS = ["sugars_100g", "satfat_100g", "salt_100g", "fiber_100g", "fvl_pct", "nova", "category",
+  "nutriscore", "nutriscore_src", "additives", "additives_avoid", "additives_limit"];
+const NOVA_LABEL = { 1: "brut ou peu transformé", 2: "ingrédient culinaire", 3: "transformé", 4: "ultra-transformé" };
+const nsBadge = (g, est) => g
+  ? `<span class="qbadge ns-${g}" title="Nutri-Score ${g}${est ? " (estimé par l'IA)" : ""}"><small>Nutri-Score</small>${g}${est ? "<i>~</i>" : ""}</span>` : "";
+const novaBadge = (n) => n
+  ? `<span class="qbadge nova-${n}" title="NOVA ${n}: ${NOVA_LABEL[n]}"><small>NOVA</small>${n}</span>` : "";
+// kcal-weighted grade of some foods and the share of their kcal that is ultra-processed (NOVA 4)
+function qualityOf(items) {
+  let graded = 0, score = 0, novaK = 0, nova4 = 0;
+  for (const it of items) {
+    const k = kcalOf(it);
+    if (it.nutriscore) { graded += k; score += k * ("ABCDE".indexOf(it.nutriscore) + 1); }
+    if (it.nova) { novaK += k; if (it.nova === 4) nova4 += k; }
+  }
+  if (!graded && !novaK) return null;
+  return {
+    grade: graded ? "ABCDE"[Math.min(4, Math.max(0, Math.floor(score / graded + 0.5) - 1))] : "",
+    nova4: novaK ? Math.round((100 * nova4) / novaK) : null,
+    estimated: items.some((it) => it.nutriscore && it.nutriscore_src === "ai"),
+  };
+}
+function qualityLine(q) {
+  if (!q) return "";
+  const ultra = q.nova4 == null ? "" : q.nova4 ? `<span>ultra-transformé: ${q.nova4} % des kcal</span>` : "<span>rien d'ultra-transformé</span>";
+  return `${nsBadge(q.grade, q.estimated)}${ultra}`;
+}
+
 class OfflineError extends Error {}
 async function api(path, opts) {
   let r;
@@ -160,6 +189,9 @@ async function loadDay() {
     actList.appendChild(el);
   }
 
+  const dq = qualityOf(data.meals.flatMap((m) => m.items));
+  $("day-quality").hidden = !dq;
+  $("day-quality").innerHTML = dq ? `<span class="dq-label">Qualité du jour</span>${qualityLine(dq)}` : "";
   const list = $("meals");
   list.innerHTML = "";
   for (const m of data.meals.slice().reverse()) {
@@ -173,6 +205,7 @@ async function loadDay() {
         <div class="meal-time">${time}</div>
         <div class="meal-items"></div>
         <div class="meal-macros">P ${macro(m.items, "protein_100g")} g · G ${macro(m.items, "carbs_100g")} g · L ${macro(m.items, "fat_100g")} g</div>
+        <div class="meal-quality">${qualityLine(qualityOf(m.items))}</div>
       </div>
       <div class="meal-actions">
         <button class="edit" aria-label="Modifier">✏️</button>
@@ -704,6 +737,9 @@ async function renderWeek() {
   if (me.show_macros && w.avg_carbs_g != null) tile("Glucides", `${fmt(w.avg_carbs_g)} g`, "par jour");
   if (me.show_macros && w.avg_fat_g != null) tile("Lipides", `${fmt(w.avg_fat_g)} g`, "par jour");
   if (me.show_water && w.avg_water_ml != null) tile("Eau", `${liters(w.avg_water_ml)} L`, "par jour");
+  const q = w.quality;
+  if (q?.grade) tile("Nutri-Score moyen", nsBadge(q.grade), `${q.ab_pct} % des kcal en A ou B`);
+  if (q?.nova4_pct != null) tile("Ultra-transformé", `${q.nova4_pct} %`, "des kcal (NOVA 4)");
   if (me.show_weight && w.weight) {
     const c = w.weight.change;
     tile("Poids", `${c > 0 ? "+" : c < 0 ? "−" : ""}${fmtKg(Math.abs(c))} kg`, `${fmtKg(w.weight.from)} → ${fmtKg(w.weight.to)}`);
@@ -758,6 +794,7 @@ function selectWeekDay(i) {
   if (me.show_protein) bits.push(`${fmt(d.protein_g)} g de protéines`);
   if (me.show_macros) bits.push(`${fmt(d.carbs_g)} g de glucides · ${fmt(d.fat_g)} g de lipides`);
   if (me.show_water && d.water_ml) bits.push(`💧 ${liters(d.water_ml)} L`);
+  if (d.quality?.grade) bits.push(`${nsBadge(d.quality.grade)}${d.quality.nova4_pct ? ` · ultra-transformé: ${d.quality.nova4_pct} %` : ""}`);
   $("week-detail").innerHTML = `<b>${name}</b><br>${bits.join(" · ")}`;
 }
 
@@ -899,6 +936,18 @@ function renderDraft() {
       usual.innerHTML = it.usual ? `↺ <b>Ta portion habituelle</b> · l'IA proposait ${fmt(it.ai_grams)} g` : "";
     };
     showUsual();
+    const qbox = row.querySelector(".quality");
+    const showQuality = () => {
+      const bits = [nsBadge(it.nutriscore, it.nutriscore_src === "ai"), novaBadge(it.nova)];
+      if (it.nova) bits.push(`<span>${NOVA_LABEL[it.nova]}</span>`);
+      if (it.nutriscore_src === "ai") bits.push("<span>· estimé par l'IA</span>");
+      if (it.additives_avoid?.length) bits.push(`<span class="add-avoid">⚠ à éviter: ${it.additives_avoid.join(", ")}</span>`);
+      if (it.additives_limit?.length) bits.push(`<span class="add-limit">à limiter: ${it.additives_limit.join(", ")}</span>`);
+      if (it.additives?.length && !it.additives_avoid?.length && !it.additives_limit?.length) bits.push("<span>additifs sans risque connu</span>");
+      qbox.innerHTML = bits.join("");
+      qbox.hidden = !it.nutriscore && !it.nova;
+    };
+    showQuality();
     usual.onclick = () => {
       const g = it.ai_grams;
       if (it.drink_ml) { draft.water_ml = Math.max(0, (draft.water_ml || 0) + g - it.drink_ml); it.drink_ml = g; renderDraftWater(); }
@@ -927,6 +976,7 @@ function renderDraft() {
         });
         if (it.estimatedFor !== n) return; // renamed meanwhile
         Object.assign(it, { kcal_100g: est.kcal_100g, protein_100g: est.protein_100g, carbs_100g: est.carbs_100g, fat_100g: est.fat_100g, abv: est.abv || 0 });
+        for (const k of QUALITY_FIELDS) it[k] = est[k]; // a renamed food is another food: its grade and additives too
         if (it.fresh && est.usual) Object.assign(it, { usual: true, ai_grams: est.ai_grams });
         // a non-alcoholic drink also counts toward hydration
         draft.water_ml = Math.max(0, (draft.water_ml || 0) + (est.drink_ml || 0) - (it.drink_ml || 0));
@@ -939,6 +989,7 @@ function renderDraft() {
         k100.value = Math.round(it.kcal_100g);
         showMacros();
         showUsual();
+        showQuality();
       } catch (err) {
         it.estimatedFor = null;
         $("fix-status").textContent = `Calcul impossible pour « ${n} »: ${err.message}`;

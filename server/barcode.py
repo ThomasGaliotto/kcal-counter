@@ -14,12 +14,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from .auth import current_user
 from .db import db
 from .limits import RateLimit
+from . import quality
 
 router = APIRouter(prefix="/api")
 
 OFF_URL = "https://world.openfoodfacts.org/api/v2/product/{code}.json"
 FIELDS = ("product_name_fr,product_name,generic_name_fr,brands,quantity,product_quantity,serving_quantity,"
-          "categories_tags,nutriments")
+          "categories_tags,nutriments,nutriscore_grade,nova_group,additives_tags")
 USER_AGENT = "Kcal/1.0 (self-hosted calorie counter)"  # Open Food Facts asks clients to identify themselves
 CACHE_DAYS = 30
 
@@ -54,7 +55,20 @@ def to_item(p: dict) -> dict:
         grams = pack
     else:
         grams = 250 if drink else 100
-    return {
+    if drink:
+        category = "beverage"
+    elif any(t in tags for t in ("en:fats", "en:vegetable-oils", "en:butters", "en:nuts", "en:seeds")):
+        category = "fat"
+    elif "en:cheeses" in tags:
+        category = "cheese"
+    elif any(t in tags for t in ("en:beef", "en:pork", "en:lamb-meat", "en:veal", "en:charcuteries")):
+        category = "red_meat"
+    else:
+        category = "general"
+    grade = str(p.get("nutriscore_grade") or "").upper()
+    fvl = (n.get("fruits-vegetables-legumes-estimate-from-ingredients_100g")
+           or n.get("fruits-vegetables-nuts-estimate-from-ingredients_100g"))
+    item = {
         "name": name[:120] or "Produit",
         "grams": round(grams),
         "kcal_100g": round(kcal, 1),
@@ -63,7 +77,19 @@ def to_item(p: dict) -> dict:
         "fat_100g": round(_num(n.get("fat_100g")), 1),
         "drink_ml": round(grams) if drink and not alcoholic else 0,
         "abv": round(min(80.0, alcohol), 1) if alcoholic else 0,
+        "sugars_100g": _num(n.get("sugars_100g")),
+        "satfat_100g": _num(n.get("saturated-fat_100g")),
+        "salt_100g": _num(n.get("salt_100g")),
+        "fiber_100g": _num(n.get("fiber_100g")),
+        "fvl_pct": _num(fvl),
+        "nova": p.get("nova_group") or 0,
+        "category": category,
+        # Open Food Facts' official grade when it has one, else computed from the label
+        "nutriscore": grade if len(grade) == 1 and grade in quality.GRADES else "",
+        "nutriscore_src": "off" if len(grade) == 1 and grade in quality.GRADES else "calc",
+        "additives": [quality.additive_code(t) for t in p.get("additives_tags") or []],
     }
+    return quality.rate(item)
 
 
 @router.get("/barcode/{code}")
@@ -75,8 +101,9 @@ def barcode(code: str, user=Depends(current_user)):
     since = (datetime.now() - timedelta(days=CACHE_DAYS)).isoformat()
     with db() as conn:
         row = conn.execute("SELECT data FROM barcode_cache WHERE code = ? AND fetched_at > ?", (code, since)).fetchone()
-    if row:
-        return {**json.loads(row["data"]), "code": code}
+    cached = json.loads(row["data"]) if row else None
+    if cached and "category" in cached["item"]:  # entries cached before the quality fields are fetched again
+        return {**cached, "code": code}
     try:
         r = httpx.get(OFF_URL.format(code=code), params={"fields": FIELDS},
                       headers={"User-Agent": USER_AGENT}, timeout=10)

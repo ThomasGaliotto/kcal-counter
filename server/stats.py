@@ -17,6 +17,7 @@ from .db import db
 from .energy import _cached, energy
 from .gaps import day_status
 from .metabolism import daily_base
+from . import quality
 
 router = APIRouter(prefix="/api")
 
@@ -76,16 +77,29 @@ def _totals(user_id: int, start: date, end: date) -> dict[str, dict]:
         ).fetchall()
     out: dict[str, dict] = {}
     for r in rows:
-        t = out.setdefault(r["day"], {"kcal": 0.0, "protein": 0.0, "carbs": 0.0, "fat": 0.0, "water": 0.0})
+        t = out.setdefault(r["day"], {"kcal": 0.0, "protein": 0.0, "carbs": 0.0, "fat": 0.0, "water": 0.0, "items": []})
         t["kcal"] += r["kcal"]
         t["water"] += r["water_ml"] or 0
-        for i in json.loads(r["items"]):
+        items = json.loads(r["items"])
+        t["items"] += items
+        for i in items:
             for k in ("protein", "carbs", "fat"):
                 t[k] += i.get("grams", 0) * (i.get(f"{k}_100g") or 0) / 100
     return out
 
 
-EMPTY = {"kcal": 0, "protein": 0, "carbs": 0, "fat": 0, "water": 0}
+EMPTY = {"kcal": 0, "protein": 0, "carbs": 0, "fat": 0, "water": 0, "items": []}
+
+
+def quality_of(items: list[dict]) -> dict | None:
+    """Nutri-Score and ultra-processed share of some foods, or None when none is rated (old meals)."""
+    q = quality.summary(items)
+    if not q["graded_kcal"] and not q["nova_kcal"]:
+        return None
+    pct = lambda part, whole: round(100 * part / whole) if whole else None  # noqa: E731
+    return {"grade": q["grade"] or None, "ab_pct": pct(q["ab_kcal"], q["graded_kcal"]),
+            "nova4_pct": pct(q["nova4_kcal"], q["nova_kcal"]),
+            "rated_pct": pct(q["graded_kcal"], q["kcal"])}
 
 
 def _cached_burned(user, d: date) -> float | None:
@@ -128,6 +142,7 @@ def week(end: date | None = None, user=Depends(current_user)):
             "day": d.isoformat(), "complete": complete if logged else None, "missing": st.get("missing", []),
             "kcal": round(t["kcal"]), "protein_g": round(t["protein"]),
             "carbs_g": round(t["carbs"]), "fat_g": round(t["fat"]), "water_ml": round(t["water"]), "logged": logged, "goal": round(goal) if goal else None,
+            "quality": quality_of(t["items"]),
             # today isn't over: it's shown, but not judged
             # incomplete days (a usual meal not logged) aren't judged either
             "on_target": on_target(t["kcal"], goal, direction) if logged and complete and goal and d < today else None,
@@ -170,6 +185,7 @@ def week(end: date | None = None, user=Depends(current_user)):
         "avg_fat_g": avg("fat_g", full),
         "avg_water_ml": avg("water_ml", [d for d in days if d["water_ml"] > 0]),
         "weight": weight,
+        "quality": quality_of([i for d in days for i in totals.get(d["day"], EMPTY)["items"]]),
         "streak": streak_of(logged_days(user["id"]), today),
     }
 

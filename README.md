@@ -18,6 +18,7 @@ The small **i** buttons on the cards explain how each number is computed.
 - `server/barcode.py`: packaged products by barcode (Open Food Facts)
 - `server/stats.py`: weekly summary, month calendar and logging streaks
 - `server/gaps.py`: meal slots, forgotten meals and incomplete days
+- `server/quality.py`: food quality (Nutri-Score, NOVA group, additives)
 - `server/portions.py`: learned portions (the grams you usually save for a food)
 - `server/energy.py`: energy expenditure from Strava or Garmin
 - `server/limits.py`: rate limits (login attempts, AI analyses)
@@ -84,6 +85,23 @@ By default fat is 30 % of the day's calorie goal (9 kcal/g) and carbs are the re
 - **Incomplete days**: a logged day with an unresolved gap is left out of the weekly averages, the on-target count and
   the calibration (a forgotten meal would make the body look like it burns less). The week chart shows it in grey, the
   calendar with a dashed outline. It still counts for the streak.
+
+## Food quality (Nutri-Score, NOVA, additives)
+
+Each food gets Yuka-style badges in the review screen, and each meal and day a summary line:
+
+- **Nutri-Score A–E**, 2023 algorithm (general foods, fats/oils/nuts, beverages; cheese and red meat have their own
+  protein rules; plain water is A, alcoholic drinks get none). Scanned products keep Open Food Facts' official grade, or
+  it's computed from the label's values when it has none. For photos and text the AI estimates sugars, saturated fat,
+  salt, fibre and the share of fruit/vegetables/legumes, and the grade is computed from them: it is shown with a
+  **~** and "estimé par l'IA". Values changed by hand are taken into account when the meal is saved.
+- **NOVA group 1–4** (raw → ultra-processed): from Open Food Facts for scanned products, estimated by the AI otherwise.
+- **Additives**: scanned products only (a photo can't show them). A short curated list flags those *à éviter* (nitrites,
+  E171, azo colours, BHA/BHT, aspartame, acesulfame K, sucralose, ammonia caramels) and *à limiter* (phosphates,
+  carrageenan, polysorbates, carboxymethylcellulose, sulfites, benzoate, glutamate…); others show as no known concern.
+- A meal's or day's grade is the **kcal-weighted average** of its foods' grades, with the share of its kcal that is
+  ultra-processed (NOVA 4). Récap shows the week's average grade, the share of kcal from A/B foods and from NOVA 4.
+  Meals saved before this feature have no grade and are left out.
 
 ## Accounts and invitations
 

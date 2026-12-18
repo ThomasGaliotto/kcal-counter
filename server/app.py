@@ -25,7 +25,7 @@ from .invites import router as invites_router
 from .metabolism import router as metabolism_router
 from .stats import router as stats_router
 from .gaps import router as gaps_router
-from . import portions
+from . import portions, quality
 
 WEB_DIR = ROOT / "web"
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
@@ -48,6 +48,19 @@ DRINKS_RULE = """EAU ET BOISSONS:
 - abv (pour chaque élément de items) = degré d'alcool en % vol. si c'est une boisson alcoolisée
   (bière ~5, vin ~12, cidre ~5, champagne ~12, spiritueux ~40, cocktail ~15), sinon 0."""
 
+# Quality: the nutrients the Nutri-Score needs, the NOVA group and the food's category (see quality.py)
+QUALITY_RULE = """QUALITÉ (pour chaque élément de items, valeurs pour 100 g tel que consommé):
+- sugars_100g: sucres (g), satfat_100g: acides gras saturés (g), salt_100g: sel (g), fiber_100g: fibres (g).
+- fvl_pct: part de fruits, légumes, légumineuses en % (0 à 100). Ex: pomme 100, ratatouille 90, soupe de légumes 80,
+  lentilles 100, pizza 15, pâtes 0, huile d'olive, de colza ou de noix 100, autres huiles 0.
+- nova: groupe NOVA de 1 à 4. 1 = brut ou peu transformé (fruit, légume, viande, poisson, œuf, lait, yaourt nature, riz, pâtes,
+  légumineuses, café, thé); 2 = ingrédient culinaire seulement (huile, beurre, sucre, sel, miel, farine; jamais le lait);
+  3 = transformé simple (pain, fromage, conserves, jambon traditionnel, fruits au sirop);
+  4 = ultra-transformé industriel (soda, biscuits, céréales sucrées, barres, nuggets, plats préparés, charcuterie industrielle,
+  pâte à tartiner, chips, glaces, boissons édulcorées). Un plat fait maison se classe selon ses ingrédients, jamais 4.
+- category: "beverage" (boisson, lait compris), "fat" (huile, beurre, margarine, crème, noix et graines),
+  "cheese" (fromage), "red_meat" (bœuf, porc, agneau, veau, gibier, charcuterie), sinon "general"."""
+
 PROMPT = """Tu es un nutritionniste. Analyse la photo de ce repas.
 Liste chaque aliment visible séparément (ex: "riz blanc cuit", "poulet rôti", "sauce tomate").
 Pour chacun, estime:
@@ -60,7 +73,9 @@ Donne aussi un titre court pour le repas.
 
 """ + DRINKS_RULE + """
 Estime les volumes d'après le contenant et son niveau de remplissage (verre standard ~200-250 ml plein, grand verre ~330 ml,
-tasse à café ~100 ml, expresso ~40 ml, mug ~300 ml, canette 330 ml, petite bouteille 500 ml, grande bouteille 1,5 L)."""
+tasse à café ~100 ml, expresso ~40 ml, mug ~300 ml, canette 330 ml, petite bouteille 500 ml, grande bouteille 1,5 L).
+
+""" + QUALITY_RULE
 
 SCHEMA = {
     "type": "object",
@@ -80,8 +95,16 @@ SCHEMA = {
                     "fat_100g": {"type": "number"},
                     "drink_ml": {"type": "number"},
                     "abv": {"type": "number"},
+                    "sugars_100g": {"type": "number"},
+                    "satfat_100g": {"type": "number"},
+                    "salt_100g": {"type": "number"},
+                    "fiber_100g": {"type": "number"},
+                    "fvl_pct": {"type": "number"},
+                    "nova": {"type": "integer", "enum": [1, 2, 3, 4]},
+                    "category": {"type": "string", "enum": sorted(quality.CATEGORIES)},
                 },
-                "required": ["name", "grams", "kcal_100g", "protein_100g", "carbs_100g", "fat_100g", "drink_ml", "abv"],
+                "required": ["name", "grams", "kcal_100g", "protein_100g", "carbs_100g", "fat_100g", "drink_ml", "abv",
+                             "sugars_100g", "satfat_100g", "salt_100g", "fiber_100g", "fvl_pct", "nova", "category"],
             },
         },
     },
@@ -133,6 +156,8 @@ Donne aussi un titre court pour le repas.
 """ + DRINKS_RULE + """
 Sans volume précisé: verre ~250 ml, grand verre ~330 ml, café ~150 ml, expresso ~40 ml, thé ou mug ~250 ml,
 canette 330 ml, petite bouteille 500 ml, grande bouteille 1,5 L.
+
+""" + QUALITY_RULE + """
 
 Description de l'utilisateur:
 """
@@ -189,7 +214,9 @@ def _clean_item(it: dict) -> dict:
         it["drink_ml"] = round(it["grams"] * SOUP_WATER)  # grams stay the soup's weight
     elif it["drink_ml"]:
         it["grams"] = it["drink_ml"]  # a drink weighs about its volume (the model sometimes gives the tea leaves)
-    return it
+        if it.get("category"):
+            it["category"] = "beverage"
+    return quality.rate(it)
 
 
 PLAIN_WATER = re.compile(r"^(grand |petit )?(verre |bouteille |carafe )?(d'|d’)?eau( plate| gazeuse| pétillante| minérale| du robinet)?$", re.I)
@@ -245,6 +272,24 @@ class Item(BaseModel):
     fat_100g: float = 0
     drink_ml: float = 0  # volume counted toward hydration (non-alcoholic drinks)
     abv: float = 0  # alcohol strength (% vol), raises the day's water target
+    # quality (see quality.py); empty on meals saved before it existed
+    sugars_100g: float = 0
+    satfat_100g: float = 0
+    salt_100g: float = 0
+    fiber_100g: float = 0
+    fvl_pct: float = 0
+    nova: int = 0  # NOVA group 1-4, 0 = unknown
+    category: str = ""
+    nutriscore: str = ""
+    nutriscore_src: str = ""  # off (Open Food Facts' grade), calc (label values), ai (estimate)
+    additives: list[str] = []
+    additives_avoid: list[str] = []
+    additives_limit: list[str] = []
+
+
+def _rated(items: list[Item]) -> list[dict]:
+    """Items to store, with their Nutri-Score recomputed (the user may have changed the values)."""
+    return [quality.rate(i.model_dump()) for i in items]
 
 
 class Meal(BaseModel):
@@ -263,6 +308,7 @@ Mets à jour le titre si le plat a changé.
 """ + DRINKS_RULE.replace("{", "{{").replace("}", "}}") + """
 Sans volume précisé: verre ~250 ml, grand verre ~330 ml, café ~150 ml, expresso ~40 ml, thé ou mug ~250 ml,
 canette 330 ml, petite bouteille 500 ml, grande bouteille 1,5 L. Si la correction ajoute de l'eau, ajoute-la à water_ml.
+""" + QUALITY_RULE + """
 Renvoie l'analyse complète corrigée.
 
 Analyse actuelle:
@@ -275,7 +321,8 @@ ITEM_PROMPT = """Tu es un nutritionniste. Donne les valeurs nutritionnelles de l
 grams: {grams}
 name: reprends le nom donné, corrigé si besoin (court, en français).
 drink_ml: son volume en millilitres si c'est une boisson non alcoolisée (café, thé, lait, jus, soda…), sinon 0.
-abv: degré d'alcool en % vol. si c'est une boisson alcoolisée (bière ~5, vin ~12, spiritueux ~40), sinon 0."""
+abv: degré d'alcool en % vol. si c'est une boisson alcoolisée (bière ~5, vin ~12, spiritueux ~40), sinon 0.
+""" + QUALITY_RULE
 
 
 class MealFix(BaseModel):
@@ -290,9 +337,15 @@ async def analyze_fix(body: MealFix, user=Depends(current_user)):
     """Correct a meal from a comment ("no rice, it was pasta") and recompute everything."""
     ai_limit.check(f"user:{user['id']}")
     plain = max(0.0, body.water_ml - sum(i.drink_ml for i in body.items))  # drinks are counted per item
+    keep = set(ITEM_SCHEMA["properties"])
     current = json.dumps({"title": body.title, "water_ml": plain,
-                          "items": [i.model_dump() for i in body.items]}, ensure_ascii=False)
-    return await ask_model({"role": "user", "content": FIX_PROMPT.format(current=current, comment=body.comment.strip())})
+                          "items": [i.model_dump(include=keep) for i in body.items]}, ensure_ascii=False)
+    result = await ask_model({"role": "user", "content": FIX_PROMPT.format(current=current, comment=body.comment.strip())})
+    # a product scanned by barcode and left as is keeps its real values, grade and additives
+    scanned = {i.name: i.model_dump() for i in body.items if i.nutriscore_src in ("off", "calc")}
+    result["items"] = [{**scanned[it["name"]], "grams": it["grams"], "drink_ml": it["drink_ml"]}
+                       if it["name"] in scanned else it for it in result["items"]]
+    return result
 
 
 class ItemQuery(BaseModel):
@@ -325,7 +378,7 @@ def save_meal(meal: Meal, user=Depends(current_user)):
         cur = conn.execute(
             "INSERT INTO meals (user_id, eaten_at, day, title, items, kcal, water_ml) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (user["id"], when.isoformat(), when.date().isoformat(), meal.title,
-             json.dumps([i.model_dump() for i in meal.items]), kcal, max(0, meal.water_ml)),
+             json.dumps(_rated(meal.items)), kcal, max(0, meal.water_ml)),
         )
         portions.record(conn, user["id"], cur.lastrowid, [i.model_dump() for i in meal.items])
     return {"id": cur.lastrowid, "kcal": round(kcal)}
@@ -369,7 +422,7 @@ def update_meal(meal_id: int, meal: Meal, user=Depends(current_user)):
         conn.execute(
             "UPDATE meals SET eaten_at = ?, day = ?, title = ?, items = ?, kcal = ?, water_ml = ? WHERE id = ?",
             (when.isoformat(), when.date().isoformat(), meal.title,
-             json.dumps([i.model_dump() for i in meal.items]), kcal, max(0, meal.water_ml), meal_id),
+             json.dumps(_rated(meal.items)), kcal, max(0, meal.water_ml), meal_id),
         )
         portions.record(conn, user["id"], meal_id, [i.model_dump() for i in meal.items])
     return {"id": meal_id, "kcal": round(kcal)}

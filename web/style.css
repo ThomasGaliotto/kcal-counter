@@ -543,12 +543,12 @@ body:not(.show-macros) .when-macros { display: none; }
   background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(12px);
   border-top: 1px solid var(--line);
 }
-.tab {
+.tabbar .tab {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; position: relative;
   background: none; border: 0; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
 }
-.tab.active { color: var(--accent); }
-.tab .streak-badge { position: absolute; top: 5px; left: calc(50% + 16px); padding: 1px 7px; font-size: 11px; }
+.tabbar .tab.active { color: var(--accent); }
+.tabbar .tab .streak-badge { position: absolute; top: 5px; left: calc(50% + 16px); padding: 1px 7px; font-size: 11px; }
 body.reviewing .tabbar { display: none; }
 body.on-recap .day .nav { visibility: hidden; }
 
@@ -582,3 +582,26 @@ body.on-recap { padding-bottom: calc(var(--tabbar-h) + 24px + env(safe-area-inse
 body.reviewing .gaps { display: none; }
 .mday.partial { background: var(--bg); color: var(--text); outline: 2px dashed var(--line); outline-offset: -2px; }
 .mk.partial { background: var(--bg); outline: 1px dashed var(--muted); }
+
+/* ---------- Food quality: Nutri-Score and NOVA badges (official colours, always with their label) ---------- */
+.qbadge {
+  display: inline-flex; align-items: baseline; gap: 4px; padding: 1px 7px; border-radius: 6px;
+  font-weight: 700; font-size: 13px; line-height: 18px; color: #fff; white-space: nowrap;
+}
+.qbadge small { font-weight: 500; font-size: 10px; opacity: .9; }
+.qbadge i { font-style: normal; font-weight: 500; }
+.ns-A { background: #038141; } .ns-B { background: #85bb2f; } .ns-C { background: #fecb02; color: #3b2f00; }
+.ns-D { background: #ee8100; } .ns-E { background: #e63e11; }
+.nova-1 { background: #00aa00; } .nova-2 { background: #ffcc00; color: #3b2f00; }
+.nova-3 { background: #ff6600; } .nova-4 { background: #e00000; }
+.item .quality, .meal-quality, .day-quality {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  color: var(--muted); font-size: 12px;
+}
+.meal-quality { margin-top: 6px; }
+.meal-quality:empty { display: none; }
+.day-quality { margin: 0 0 10px; }
+.day-quality .dq-label { color: var(--text); font-weight: 600; font-size: 13px; }
+.item .quality .add-avoid { color: var(--danger); }
+.weight-stats .qbadge { font-size: 16px; align-self: flex-start; width: fit-content; padding: 0 10px; }
+.weight-stats .qbadge small { display: none; } /* the tile already says "Nutri-Score" */
