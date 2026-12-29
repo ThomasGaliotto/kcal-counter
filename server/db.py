@@ -47,6 +47,7 @@ USER_COLUMNS = {
     "show_weight": "INTEGER NOT NULL DEFAULT 1",       # weight goal, weigh-ins, chart
     "show_macros": "INTEGER NOT NULL DEFAULT 0",       # carbs and fat cards
     "show_water": "INTEGER NOT NULL DEFAULT 1",        # water card and water in meals
+    "show_coach": "INTEGER NOT NULL DEFAULT 0",        # training coach tab (docs/coach)
     "carbs_goal": "INTEGER",                           # g/day set by hand (empty = auto, from the kcal goal)
     "fat_goal": "INTEGER",                             # g/day set by hand (empty = auto, 30 % of the kcal goal)
     "strava_athlete": "TEXT",
@@ -157,6 +158,37 @@ def db() -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS strava_activity_kcal (
             activity_id INTEGER PRIMARY KEY,
             kcal REAL NOT NULL
+        );
+        -- Coach: training history, one row per activity and source (docs/coach/SPEC-coach-brique-1.md, "Activite")
+        CREATE TABLE IF NOT EXISTS activities (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            source TEXT NOT NULL,              -- strava | garmin
+            source_id TEXT NOT NULL,           -- the activity's id at the source
+            name TEXT NOT NULL,
+            sport_type TEXT NOT NULL,          -- as the source names it (Run, MountainBikeRide…)
+            sport TEXT NOT NULL,               -- family: trail | mtb | autre
+            start TEXT NOT NULL,               -- local time, ISO
+            duration_s INTEGER NOT NULL,       -- moving time
+            distance_m REAL NOT NULL DEFAULT 0,
+            elevation_m REAL NOT NULL DEFAULT 0,
+            hr_avg REAL,                       -- average heart rate, when recorded
+            power_avg REAL,                    -- average power, only when measured by a power meter
+            rpe INTEGER,                       -- perceived effort 1-10, entered by the user (kept on re-import)
+            indoor INTEGER NOT NULL DEFAULT 0, -- home trainer, treadmill, virtual
+            duplicate_of INTEGER REFERENCES activities(id) ON DELETE SET NULL,  -- same session from another source
+            imported_at TEXT NOT NULL,
+            UNIQUE (user_id, source, source_id)
+        );
+        CREATE INDEX IF NOT EXISTS activities_user_start ON activities(user_id, start);
+        CREATE TABLE IF NOT EXISTS coach_sync (     -- last import per source: the coach concludes nothing on stale data
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            source TEXT NOT NULL,
+            last_try TEXT NOT NULL,
+            last_ok TEXT,
+            last_error TEXT,
+            result TEXT,                       -- JSON: imported, updated, duplicates, errors
+            PRIMARY KEY (user_id, source)
         );
         """
     )

@@ -47,6 +47,7 @@
       <label class="switch-row"><span>💪 Protéines</span><input id="feat-protein" type="checkbox" role="switch"></label>
       <label class="switch-row"><span>🍞 Glucides et lipides</span><input id="feat-macros" type="checkbox" role="switch"></label>
       <label class="switch-row"><span>💧 Eau bue</span><input id="feat-water" type="checkbox" role="switch"></label>
+      <label class="switch-row"><span>🏃 Coach (entraînement)</span><input id="feat-coach" type="checkbox" role="switch"></label>
       <label class="switch-row"><span>🎯 Objectif de poids et pesées</span><input id="feat-weight" type="checkbox" role="switch"></label>
     </div>
     <button id="open-onboard" class="sheet-btn">🦊 Reprendre la configuration</button>
@@ -376,6 +377,19 @@
     </div>
    </div>
 
+   <div id="coach-view" hidden>
+    <section class="recap-section">
+      <h2 class="recap-title">🏃 Historique d'entraînement</h2>
+      <div class="card coach-import">
+        <p id="coach-sync" class="hint"></p>
+        <button id="coach-import-btn" class="primary coach-btn" type="button">Importer mes 12 dernières semaines</button>
+        <p id="coach-result" class="hint" hidden></p>
+      </div>
+      <div id="coach-sports" class="weight-stats"></div>
+      <div id="coach-list" class="coach-list"></div>
+      <p class="hint">Le niveau, les objectifs et le verdict arrivent bientôt.</p>
+    </section>
+   </div>
    <div id="recap-view" hidden>
     <section id="recap-weight" class="recap-section">
       <h2 class="recap-title">⚖️ Poids</h2>
@@ -462,6 +476,10 @@
       <span>Récap</span>
       <span id="streak-badge" class="streak-badge" hidden></span>
     </button>
+    <button id="tab-coach" class="tab" type="button" role="tab" aria-selected="false" hidden>
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4" r="2"/><path d="M7 21l3-6 3 2v5M10 15l1-5 4 3 3-1M11 10l-3 1-2 3"/></svg>
+      <span>Coach</span>
+    </button>
   </nav>
 
   <div class="fab-bar">
@@ -494,5 +512,6 @@
   </template>
 
   <script src="app.js"></script>
+  <script src="coach.js"></script>
 </body>
 </html>

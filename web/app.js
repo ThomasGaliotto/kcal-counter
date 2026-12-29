@@ -613,18 +613,20 @@ const liters = (ml) => fmt(Math.round(ml / 100) / 10);
 let tab = "day";
 function setTab(next) {
   tab = next;
-  for (const t of ["day", "recap"]) {
+  for (const t of ["day", "recap", "coach"]) {
     $(`${t}-view`).hidden = t !== next;
     $(`tab-${t}`).classList.toggle("active", t === next);
     $(`tab-${t}`).setAttribute("aria-selected", t === next);
   }
-  document.body.classList.toggle("on-recap", next === "recap");
-  $("day-label").textContent = next === "recap" ? "Récap" : dayLabel(day);
+  document.body.classList.toggle("on-recap", next !== "day"); // Récap and Coach: no camera buttons nor day arrows
+  $("day-label").textContent = next === "recap" ? "Récap" : next === "coach" ? "Coach" : dayLabel(day);
   window.scrollTo({ top: 0 });
   if (next === "recap") renderRecap();
+  if (next === "coach") renderCoach(); // web/coach.js
 }
 $("tab-day").onclick = () => setTab("day");
 $("tab-recap").onclick = () => { if (tab !== "recap") setTab("recap"); };
+$("tab-coach").onclick = () => { if (tab !== "coach") setTab("coach"); };
 
 function renderRecap() {
   weekEnd ||= todayISO();
@@ -1633,6 +1635,7 @@ $("account-btn").onclick = () => {
   $("feat-protein").checked = me.show_protein;
   $("feat-macros").checked = me.show_macros;
   $("feat-water").checked = me.show_water;
+  $("feat-coach").checked = me.show_coach;
   $("feat-weight").checked = me.show_weight;
   $("account").showModal();
 };
@@ -2147,6 +2150,9 @@ async function refreshGoal() {
 // Features that can be turned off per account (account menu)
 function applyFeatures() {
   $("recap-weight").hidden = !me.show_weight;
+  $("tab-coach").hidden = !me.show_coach;
+  document.querySelector(".tabbar").classList.toggle("three", !!me.show_coach);
+  if (!me.show_coach && tab === "coach") setTab("day");
   $("macro-cards").hidden = !me.show_macros;
   document.body.classList.toggle("show-macros", !!me.show_macros);
   document.body.classList.toggle("no-water", !me.show_water);
@@ -2164,6 +2170,10 @@ $("feat-protein").onchange = async (e) => {
 };
 $("feat-water").onchange = async (e) => {
   try { me = await api("/api/me", jsonPatch({ show_water: e.target.checked })); applyFeatures(); }
+  catch (err) { e.target.checked = !e.target.checked; notice(err.message, "Erreur"); }
+};
+$("feat-coach").onchange = async (e) => {
+  try { me = await api("/api/me", jsonPatch({ show_coach: e.target.checked })); applyFeatures(); }
   catch (err) { e.target.checked = !e.target.checked; notice(err.message, "Erreur"); }
 };
 $("feat-macros").onchange = async (e) => {
@@ -2687,6 +2697,7 @@ const OB_STEPS = [
         <label class="switch-row"><span>💪 Protéines</span><input id="ob-prot" type="checkbox" role="switch"${ob.show_protein ? " checked" : ""}></label>
         <label class="switch-row"><span>🍞 Glucides et lipides</span><input id="ob-macros" type="checkbox" role="switch"${ob.show_macros ? " checked" : ""}></label>
         <label class="switch-row"><span>💧 Eau bue</span><input id="ob-water" type="checkbox" role="switch"${ob.show_water ? " checked" : ""}></label>
+        <label class="switch-row"><span>🏃 Coach (entraînement)</span><input id="ob-coach" type="checkbox" role="switch"${ob.show_coach ? " checked" : ""}></label>
         <label class="switch-row"><span>🎯 Objectif de poids et pesées</span><input id="ob-weightfeat" type="checkbox" role="switch"${ob.show_weight ? " checked" : ""}></label>
       </div>
       <p class="hint">Modifiable à tout moment dans le menu du compte.</p>`),
@@ -2694,6 +2705,7 @@ const OB_STEPS = [
       ob.show_protein = $("ob-prot").checked;
       ob.show_macros = $("ob-macros").checked;
       ob.show_water = $("ob-water").checked;
+      ob.show_coach = $("ob-coach").checked;
       ob.show_weight = $("ob-weightfeat").checked;
       return finishOnboarding();
     },
@@ -2736,7 +2748,7 @@ const OB_STEPS = [
 async function finishOnboarding(skipped = false) {
   const body = { onboarded: true };
   if (!skipped) {
-    for (const k of ["sex", "birth_year", "height_cm", "weight_kg", "life_factor", "energy_source", "show_protein", "show_macros", "show_water", "show_weight"]) {
+    for (const k of ["sex", "birth_year", "height_cm", "weight_kg", "life_factor", "energy_source", "show_protein", "show_macros", "show_water", "show_coach", "show_weight"]) {
       if (ob[k] != null && ob[k] !== "") body[k] = ob[k];
     }
     body.morphology = ob.morphology || 0;
@@ -2772,7 +2784,7 @@ function openOnboarding() {
     sex: me.sex, birth_year: me.birth_year, height_cm: me.height_cm, weight_kg: me.weight_kg,
     morphology: me.morphology || 0, body_fat_pct: me.body_fat_pct, life_factor: me.life_factor ?? 1.2,
     energy_source: me.energy_source, goal: plan?.type ?? "", target_weight: plan?.target_weight, target_date: plan?.target_date,
-    show_protein: me.show_protein, show_macros: me.show_macros, show_water: me.show_water, show_weight: me.show_weight,
+    show_protein: me.show_protein, show_macros: me.show_macros, show_water: me.show_water, show_coach: me.show_coach, show_weight: me.show_weight,
   };
   obStep = 0;
   renderOnboardStep();

@@ -19,6 +19,7 @@ The small **i** buttons on the cards explain how each number is computed.
 - `server/stats.py`: weekly summary, month calendar and logging streaks
 - `server/gaps.py`: meal slots, forgotten meals and incomplete days
 - `server/quality.py`: food quality (Nutri-Score, NOVA group, additives)
+- `server/coach/`: training coach (activity import from Strava; see "Coach" below)
 - `server/targets.py`: the day's targets (calorie goal, balance, macros), shared by the Jour screen and the Récap
 - `server/portions.py`: learned portions (the grams you usually save for a food)
 - `server/energy.py`: energy expenditure from Strava or Garmin
@@ -232,8 +233,18 @@ Each test uses an empty temporary database; Strava and Garmin answers are put in
 
 ## Coach (in progress)
 
-`docs/coach/` holds the specs of a training coach and how it plugs into Kcal (`INTEGRATION-kcal.md`). Step 1 is done:
-the daily goal is computed in one place, `server/targets.py` (`GET /api/targets`), used by the Jour screen and the Récap.
+`docs/coach/` holds the specs of a training coach and how it plugs into Kcal (`INTEGRATION-kcal.md`).
+
+- Step 1: the daily goal is computed in one place, `server/targets.py` (`GET /api/targets`), used by the Jour screen
+  and the Récap.
+- Step 2: account menu → **Fonctionnalités → 🏃 Coach** (off by default) shows a third tab, **Coach**.
+  **Importer mes 12 dernières semaines** reads the Strava summaries of the last 12 full weeks plus the current one
+  (one call per 200 activities, no per-activity detail) into the `activities` table, whatever the expenditure source.
+  Sports are grouped as `trail` (running, trail, treadmill), `mtb` (MTB, road, gravel, home trainer) and `autre`
+  (e-bikes included). Heart rate is kept when recorded, power only when measured. Re-importing updates and never
+  duplicates; the same session from two sources (start < 5 min and duration < 10 % apart) counts once, keeping the
+  richest copy (power > heart rate > duration). `server/coach/`: `importer.py` (conversion, duplicates),
+  `store.py` (SQLite), `routes.py` (`POST /api/coach/import`, `GET /api/coach/activities`).
 
 ## Running
 

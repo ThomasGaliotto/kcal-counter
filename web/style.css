@@ -608,3 +608,20 @@ body.reviewing .gaps { display: none; }
 .item .quality .add-avoid { color: var(--danger); }
 .weight-stats .qbadge { font-size: 16px; align-self: flex-start; width: fit-content; padding: 0 10px; }
 .weight-stats .qbadge small { display: none; } /* the tile already says "Nutri-Score" */
+
+/* ---------- Coach tab ---------- */
+.tabbar.three { grid-template-columns: 1fr 1fr 1fr; }
+.coach-import { margin-bottom: 10px; }
+.coach-import .hint { margin: 0 0 10px; }
+.coach-import #coach-result { margin: 10px 0 0; }
+.coach-list { margin-top: 10px; }
+.coach-act {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 10px 0; border-bottom: 1px solid var(--line);
+}
+.coach-act > div { min-width: 0; }
+.coach-act b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.coach-act small, .coach-act span { color: var(--muted); font-size: 12px; }
+.coach-act span { white-space: nowrap; }
+.coach-btn { width: 100%; padding: 12px; border-radius: 12px; border: 0; font-weight: 600; cursor: pointer; }
+.coach-btn:disabled { opacity: .6; }
