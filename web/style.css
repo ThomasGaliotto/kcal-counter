@@ -625,3 +625,20 @@ body.reviewing .gaps { display: none; }
 .coach-act span { white-space: nowrap; }
 .coach-btn { width: 100%; padding: 12px; border-radius: 12px; border: 0; font-weight: 600; cursor: pointer; }
 .coach-btn:disabled { opacity: .6; }
+.coach-level { margin-bottom: 8px; }
+.coach-event { margin-bottom: 10px; }
+.ce-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.ce-head b { font-size: 16px; }
+.ce-prio, .ce-meta { color: var(--muted); font-size: 12px; }
+.ce-meta { margin-top: 2px; }
+.ce-verdict { margin-top: 10px; font-size: 14px; }
+.verdict { display: inline-block; padding: 2px 8px; border-radius: 6px; font-weight: 700; font-size: 13px; color: #0f1115; }
+.v-realiste { background: var(--accent); }
+.v-risque { background: var(--warn); }
+.v-deconseille { background: var(--danger); }
+.ce-reasons { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.ce-reasons li { margin: 2px 0; }
+.ce-alt { margin: 8px 0 0; font-size: 13px; }
+.ce-actions { display: flex; gap: 18px; }
+.ce-actions .link { padding: 8px 0 0; font-size: 13px; }
+.ce-actions .ce-del { color: var(--danger); }

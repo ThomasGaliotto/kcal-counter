@@ -190,6 +190,43 @@ def db() -> sqlite3.Connection:
             result TEXT,                       -- JSON: imported, updated, duplicates, errors
             PRIMARY KEY (user_id, source)
         );
+        CREATE TABLE IF NOT EXISTS coach_events (   -- dated race goals ("goal" already means the weight goal)
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            sport TEXT NOT NULL,               -- trail | mtb
+            day TEXT NOT NULL,                 -- race day, YYYY-MM-DD
+            distance_m REAL NOT NULL,
+            elevation_m REAL NOT NULL DEFAULT 0,
+            target_time_s INTEGER,
+            priority TEXT NOT NULL DEFAULT 'A', -- A | B | C
+            status TEXT NOT NULL DEFAULT 'active',
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS coach_availability (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            sport TEXT NOT NULL,
+            max_hours_week REAL NOT NULL,
+            PRIMARY KEY (user_id, sport)
+        );
+        CREATE TABLE IF NOT EXISTS coach_bilans (   -- level per sport, kept as history (never overwritten)
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            sport TEXT NOT NULL,
+            computed_at TEXT NOT NULL,
+            data TEXT NOT NULL,                -- JSON: weekly volume, long outing, active weeks, trend, confidence
+            rules_version TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS coach_verdicts ( -- kept as history (never overwritten)
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL REFERENCES coach_events(id) ON DELETE CASCADE,
+            bilan_id INTEGER REFERENCES coach_bilans(id) ON DELETE SET NULL,
+            computed_at TEXT NOT NULL,
+            level TEXT NOT NULL,               -- realiste | risque | deconseille
+            ratio REAL NOT NULL,
+            data TEXT NOT NULL,                -- JSON: reasons, limiting factor, projection, alternative
+            rules_version TEXT NOT NULL
+        );
         """
     )
     if not had_portions:

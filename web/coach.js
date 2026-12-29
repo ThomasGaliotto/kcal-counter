@@ -8,7 +8,159 @@ const hm = (s) => {
 };
 const sinceText = (iso) => new Date(iso).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
+const SPORT_SHORT = { trail: "Trail", mtb: "VTT" };
+const TREND = { hausse: "en hausse", baisse: "en baisse", stable: "stable", indeterminee: "pas assez de données" };
+const CONFIDENCE = { haute: "fiable", moyenne: "moyenne", basse: "faible" };
+const frNum = (x, d = 1) => fmt(Math.round(x * 10 ** d) / 10 ** d);
+const volText = (v, unit) => (unit === "h" ? `${frNum(v)} h` : `${frNum(v)} km-effort`);
+let coachAvail = {};
+const jsonPut = (body) => ({ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
 async function renderCoach() {
+  renderCoachLevel();
+  renderCoachEvents();
+  renderCoachHistory();
+}
+
+// ---------- Level per sport (last 12 full weeks) and availability ----------
+async function renderCoachLevel() {
+  let data;
+  try {
+    data = await api("/api/coach/level");
+  } catch (err) {
+    $("coach-level").textContent = err.message;
+    return;
+  }
+  coachAvail = data.availability;
+  const box = $("coach-level");
+  box.innerHTML = "";
+  for (const sport of ["trail", "mtb"]) {
+    const b = data.level[sport];
+    if (!b.active_weeks && b.history_weeks >= 4) continue; // a sport not practised: nothing to show
+    const card = document.createElement("div");
+    card.className = "weight-stats coach-level";
+    const tile = (label, value, sub = "") =>
+      `<div><small>${label}</small><b>${value}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
+    card.innerHTML = `<p class="note"><b>${SPORT_LABEL[sport]}</b> · confiance ${CONFIDENCE[b.confidence]}` +
+      ` (${b.active_weeks} semaine${b.active_weeks > 1 ? "s" : ""} active${b.active_weeks > 1 ? "s" : ""} sur 12)</p>` +
+      tile("Volume", volText(b.weekly_volume, b.unit), "par semaine, 4 dern.") +
+      tile("Sortie longue", volText(b.long_outing, b.unit), "8 dernières sem.") +
+      tile("Tendance", TREND[b.trend], b.trend_ratio != null ? `× ${frNum(b.trend_ratio, 2)} vs 4 sem. d'avant` : "");
+    box.append(card);
+  }
+  if (!box.children.length) {
+    box.innerHTML = `<p class="hint">Pas encore d'activité de course ou de vélo: importe ton historique plus bas.</p>`;
+  }
+  const a = data.availability;
+  const parts = ["trail", "mtb"].filter((s) => a[s]).map((s) => `${SPORT_SHORT[s]} ${frNum(a[s])} h`);
+  $("coach-availability").textContent = parts.length
+    ? `⏱️ Disponibilités: ${parts.join(" · ")} par semaine · modifier` : "⏱️ Indique tes disponibilités (heures par semaine)";
+}
+
+$("coach-availability").onclick = () => ask({
+  title: "⏱️ Disponibilités",
+  fields: [
+    { key: "note", type: "note", label: "Le temps que tu peux consacrer chaque semaine à chaque sport, au maximum. 0 si tu ne le pratiques pas." },
+    { key: "trail", type: "number", label: "Course et trail", unit: "h / sem.", min: 0, max: 40, step: 0.5, value: coachAvail.trail ?? 0 },
+    { key: "mtb", type: "number", label: "Vélo et VTT", unit: "h / sem.", min: 0, max: 40, step: 0.5, value: coachAvail.mtb ?? 0 },
+  ],
+  submit: "Enregistrer",
+  onSubmit: async ({ trail, mtb }) => {
+    await api("/api/coach/availability", jsonPut({ trail: trail || null, mtb: mtb || null }));
+    renderCoachLevel();
+    renderCoachEvents();
+  },
+});
+
+// ---------- Races and their verdict ----------
+let coachEvents = [];
+async function renderCoachEvents() {
+  let data;
+  try {
+    data = await api("/api/coach/events");
+  } catch (err) {
+    $("coach-events").textContent = err.message;
+    return;
+  }
+  coachEvents = data.events;
+  const box = $("coach-events");
+  box.innerHTML = "";
+  if (!coachEvents.length) {
+    box.innerHTML = `<p class="hint">Ajoute une épreuve (date, distance, D+): le coach te dit si c'est réaliste avec ton niveau et ton temps, et pourquoi.</p>`;
+  }
+  for (const ev of coachEvents) {
+    const v = ev.verdict;
+    const card = document.createElement("div");
+    card.className = "card coach-event";
+    const when = new Date(ev.day + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+    card.innerHTML = `
+      <div class="ce-head"><b></b><span class="ce-prio">Priorité ${ev.priority}</span></div>
+      <div class="ce-meta"></div>
+      <div class="ce-verdict"></div>
+      <ul class="ce-reasons"></ul>
+      <p class="ce-alt" hidden></p>
+      <div class="ce-actions"><button class="link ce-edit" type="button">Modifier</button><button class="link ce-del" type="button">Supprimer</button></div>`;
+    card.querySelector(".ce-head b").textContent = ev.name;
+    card.querySelector(".ce-meta").textContent =
+      `${SPORT_SHORT[ev.sport]} · ${when} · ${frNum(ev.distance_m / 1000)} km · ${fmt(Math.round(ev.elevation_m))} m D+`;
+    if (v) {
+      card.querySelector(".ce-verdict").innerHTML =
+        `<span class="verdict v-${v.level}">${v.label}${v.provisional ? " · provisoire" : ""}</span> <span></span>`;
+      card.querySelector(".ce-verdict span:last-child").textContent = v.answer;
+      const ul = card.querySelector(".ce-reasons");
+      for (const r of v.reasons) ul.append(Object.assign(document.createElement("li"), { textContent: r }));
+      if (v.alternative) {
+        const alt = card.querySelector(".ce-alt");
+        const date = v.alternative.date && new Date(v.alternative.date + "T12:00:00").toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+        alt.textContent = `Alternative: une épreuve d'environ ${frNum(v.alternative.distance_km, 0)} km au même profil` +
+          (date ? `, ou celle-ci à partir de ${date}.` : `. Avec tes disponibilités actuelles, même plus tard ce ne serait pas réaliste: il faudrait plus de temps par semaine.`) +
+          " Tu peux garder cet objectif, le coach ne le bloque pas.";
+        alt.hidden = false;
+      }
+    } else {
+      card.querySelector(".ce-verdict").textContent = "Épreuve passée.";
+    }
+    card.querySelector(".ce-edit").onclick = () => editEvent(ev);
+    card.querySelector(".ce-del").onclick = async () => {
+      if (!(await confirmBox(`Supprimer l'objectif « ${ev.name} » ?`, { title: "Supprimer l'objectif" }))) return;
+      await api(`/api/coach/events/${ev.id}`, { method: "DELETE" });
+      renderCoachEvents();
+    };
+    box.append(card);
+  }
+}
+
+function editEvent(ev) {
+  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  ask({
+    title: ev ? "Modifier l'objectif" : "🎯 Nouvelle épreuve",
+    fields: [
+      { key: "name", type: "text", label: "Nom", value: ev?.name ?? "" },
+      { key: "sport", type: "choice", label: "Sport", value: ev?.sport ?? "trail",
+        options: [{ value: "trail", label: "🏃 Trail / course" }, { value: "mtb", label: "🚵 VTT / vélo" }] },
+      { key: "day", type: "date", label: "Date", value: ev?.day ?? "" },
+      { key: "distance_km", type: "number", label: "Distance", unit: "km", min: 1, max: 400, step: 0.1,
+        value: ev ? Math.round(ev.distance_m / 100) / 10 : "" },
+      { key: "elevation_m", type: "number", label: "Dénivelé positif (D+)", unit: "m", min: 0, max: 20000, step: 10,
+        value: ev ? Math.round(ev.elevation_m) : 0 },
+      { key: "priority", type: "choice", label: "Priorité", value: ev?.priority ?? "A", options: [
+        { value: "A", label: "A · objectif principal" }, { value: "B", label: "B" }, { value: "C", label: "C" }] },
+      { key: "note", type: "note", label: "A: l'épreuve qui compte. B et C: des étapes en chemin." },
+    ],
+    submit: ev ? "Enregistrer" : "Ajouter",
+    onSubmit: async (values) => {
+      if (values.day < tomorrow) throw new Error("La date de l'épreuve doit être à venir.");
+      await api(ev ? `/api/coach/events/${ev.id}` : "/api/coach/events", {
+        method: ev ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values),
+      });
+      renderCoachEvents();
+    },
+  });
+}
+$("coach-add-event").onclick = () => editEvent(null);
+
+// ---------- Imported history ----------
+async function renderCoachHistory() {
   let data;
   try {
     data = await api("/api/coach/activities");

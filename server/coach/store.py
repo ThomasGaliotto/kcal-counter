@@ -60,3 +60,47 @@ def activities(conn, user_id: int, since: str) -> list[dict]:
     rows = conn.execute("SELECT * FROM activities WHERE user_id = ? AND start >= ? ORDER BY start DESC",
                         (user_id, since)).fetchall()
     return [{**dict(r), "indoor": bool(r["indoor"])} for r in rows]
+
+
+# ---------- level, availability, events, verdicts ----------
+def all_activities(conn, user_id: int, since: str) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT sport, start, duration_s, distance_m, elevation_m, duplicate_of FROM activities "
+        "WHERE user_id = ? AND start >= ?", (user_id, since)).fetchall()]
+
+
+def availability(conn, user_id: int) -> dict:
+    return {r["sport"]: r["max_hours_week"]
+            for r in conn.execute("SELECT sport, max_hours_week FROM coach_availability WHERE user_id = ?", (user_id,))}
+
+
+def set_availability(conn, user_id: int, sport: str, hours: float | None) -> None:
+    if hours:
+        conn.execute("INSERT INTO coach_availability (user_id, sport, max_hours_week) VALUES (?, ?, ?) "
+                     "ON CONFLICT (user_id, sport) DO UPDATE SET max_hours_week = excluded.max_hours_week",
+                     (user_id, sport, hours))
+    else:
+        conn.execute("DELETE FROM coach_availability WHERE user_id = ? AND sport = ?", (user_id, sport))
+
+
+def save_bilan(conn, user_id: int, b: dict, version: str) -> int:
+    """Keeps a new row only when the level changed since the last one (history, never overwritten)."""
+    last = conn.execute("SELECT id, data FROM coach_bilans WHERE user_id = ? AND sport = ? ORDER BY id DESC LIMIT 1",
+                        (user_id, b["sport"])).fetchone()
+    if last and json.loads(last["data"]) == b:
+        return last["id"]
+    return conn.execute("INSERT INTO coach_bilans (user_id, sport, computed_at, data, rules_version) VALUES (?, ?, ?, ?, ?)",
+                        (user_id, b["sport"], datetime.now().isoformat(timespec="seconds"), json.dumps(b), version)).lastrowid
+
+
+def save_verdict(conn, event_id: int, bilan_id: int, v: dict) -> None:
+    last = conn.execute("SELECT data FROM coach_verdicts WHERE event_id = ? ORDER BY id DESC LIMIT 1", (event_id,)).fetchone()
+    if last and json.loads(last["data"]) == v:
+        return
+    conn.execute("INSERT INTO coach_verdicts (event_id, bilan_id, computed_at, level, ratio, data, rules_version) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?)", (event_id, bilan_id, datetime.now().isoformat(timespec="seconds"),
+                                                  v["level"], v["ratio"], json.dumps(v), v["rules_version"]))
+
+
+def events(conn, user_id: int) -> list[dict]:
+    return [dict(r) for r in conn.execute("SELECT * FROM coach_events WHERE user_id = ? ORDER BY day", (user_id,))]

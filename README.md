@@ -245,6 +245,16 @@ Each test uses an empty temporary database; Strava and Garmin answers are put in
   duplicates; the same session from two sources (start < 5 min and duration < 10 % apart) counts once, keeping the
   richest copy (power > heart rate > duration). `server/coach/`: `importer.py` (conversion, duplicates),
   `store.py` (SQLite), `routes.py` (`POST /api/coach/import`, `GET /api/coach/activities`).
+- Step 3: the Coach tab shows **Mon niveau** per sport over the last 12 full weeks (weekly volume of the last 4
+  weeks, longest outing of the last 8, trend, confidence), the **disponibilités** (hours a week per sport) and the
+  **Objectifs**: a race (name, sport, date, distance, D+, priority A/B/C) gets a verdict *réaliste* (ratio ≥ 0.65),
+  *risqué* (≥ 0.50) or *déconseillé*. The projection grows the weekly volume by 8 % and the long outing by 10 % a week
+  (long outing ≤ 55 % of the week, every 4th week lighter, 3 weeks of taper), capped by the available hours (trail: hours
+  × the km-effort per hour measured on the history, 7.5 by default); ratio = projected long outing / race demand
+  (trail: km + D+/100; mtb: km/20 + D+/800 hours). The limiting factor is the one that, made 25 % better, improves the
+  ratio the most. A discouraged race shows a realistic distance and the first date it would become realistic. Low
+  confidence makes the verdict provisional. Parameters: `server/coach/rules.py` (versioned); computation:
+  `server/coach/engine.py` (pure functions); level and verdicts are kept as history (`coach_bilans`, `coach_verdicts`).
 
 ## Running
 
