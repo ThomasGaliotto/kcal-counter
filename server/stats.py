@@ -17,7 +17,7 @@ from .db import db
 from .energy import _cached, energy
 from .gaps import day_status
 from .metabolism import daily_base
-from . import quality
+from . import quality, targets
 
 router = APIRouter(prefix="/api")
 
@@ -114,10 +114,11 @@ def _cached_burned(user, d: date) -> float | None:
 
 
 def _day_goal(user, d: date, cache_only: bool = False) -> float | None:
+    """Same goal as the Jour screen (server/targets.py), from the day's measured or cached expenditure."""
     if user["energy_source"] == "none":
-        return user["kcal_goal"]
+        return targets.kcal_goal(user, targets.day_targets(user, d), None)
     burned = _cached_burned(user, d) if cache_only else energy(day=d, user=user).get("burned")
-    return burned + user["balance_goal"] if burned is not None else None
+    return targets.kcal_goal(user, targets.day_targets(user, d), burned)
 
 
 @router.get("/week")

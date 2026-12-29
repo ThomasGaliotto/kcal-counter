@@ -99,8 +99,12 @@ async function loadDay() {
   const model = energyModel(energy);
   const energyMode = me.energy_source !== "none";
 
-  // ----- "Eaten" card: fixed goal, or burned projected at midnight + target balance
-  const kcal_goal = model ? Math.max(0, Math.round(model.projected + me.balance_goal)) : me.kcal_goal;
+  // ----- "Eaten" card: fixed goal, or burned projected at midnight + planned sport + target balance
+  // computed by the server (server/targets.py, same as the Récap); offline: the same rule here, without planned sport
+  const targets = await api(`/api/targets?day=${shownDay}${model ? `&expenditure=${model.projected}` : ""}`).catch(() => null);
+  if (shownDay !== day) return;
+  const kcal_goal = targets ? targets.kcal_goal
+    : model ? Math.max(0, Math.round(model.projected + me.balance_goal)) : me.kcal_goal;
   $("goal").textContent = fmt(kcal_goal);
   $("total").textContent = fmt(eaten);
   const fill = $("bar-fill");
@@ -112,7 +116,7 @@ async function loadDay() {
   $("card-burned").hidden = !energyMode;
   $("projection").hidden = !model;
   if (energyMode) renderBurned(model);
-  if (model) renderProjection(model, eaten);
+  if (model) renderProjection(model, eaten, targets);
   const warn = energy && (energy.burned == null ? (energy.error || "Dépense indisponible") + " — objectif fixe utilisé"
     : energy.warning || energy.error);
   $("energy-warn").hidden = !warn;
@@ -123,13 +127,15 @@ async function loadDay() {
   renderGaps(shownDay);
 
   // ----- Protein
-  const pGoal = proteinGoal();
+  const pGoal = targets ? targets.protein_g : proteinGoal();
   $("protein-total").textContent = fmt(data.total_protein_g ?? 0);
   $("protein-goal").textContent = fmt(pGoal);
   $("protein-fill").style.width = Math.min(100, ((data.total_protein_g ?? 0) / pGoal) * 100) + "%";
 
   // ----- Carbs and fat
-  const mg = macroGoals(kcal_goal, pGoal);
+  const mg = targets
+    ? { carbs: targets.carbs_g, fat: targets.fat_g, carbsAuto: targets.carbs_auto_g, fatAuto: targets.fat_auto_g }
+    : macroGoals(kcal_goal, pGoal);
   for (const k of ["carbs", "fat"]) {
     const total = data[`total_${k}_g`] ?? 0;
     $(`${k}-total`).textContent = fmt(total);
@@ -284,8 +290,8 @@ function renderBurned(model) {
   $("act-total").textContent = fmt(Math.round(model.active));
 }
 
-function renderProjection(model, eaten) {
-  const left = model.projected + me.balance_goal - eaten;
+function renderProjection(model, eaten, targets) {
+  const left = model.projected + (targets ? targets.planned_kcal + targets.balance : me.balance_goal) - eaten;
   $("projection").querySelector(".card-label").textContent = model.f < 1 ? "Projection à minuit" : "Bilan de la journée";
   const live = model.f < 1; // today: projection; past day: final values
   $("proj-burned").textContent = `${fmt(Math.round(model.projected))} kcal`;

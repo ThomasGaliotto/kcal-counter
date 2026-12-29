@@ -19,6 +19,7 @@ The small **i** buttons on the cards explain how each number is computed.
 - `server/stats.py`: weekly summary, month calendar and logging streaks
 - `server/gaps.py`: meal slots, forgotten meals and incomplete days
 - `server/quality.py`: food quality (Nutri-Score, NOVA group, additives)
+- `server/targets.py`: the day's targets (calorie goal, balance, macros), shared by the Jour screen and the Récap
 - `server/portions.py`: learned portions (the grams you usually save for a food)
 - `server/energy.py`: energy expenditure from Strava or Garmin
 - `server/limits.py`: rate limits (login attempts, AI analyses)
@@ -218,6 +219,21 @@ At the top of the **Dépense énergétique** screen, the **Connexions** section 
 Garmin has no API open to individuals: the app uses the open-source `garminconnect` library.
 
 Strava/Garmin data is cached for 10 minutes for the current day, and permanently for past days.
+
+## Tests
+
+```bash
+uv pip install --python .venv/bin/python pytest
+.venv/bin/python -m pytest
+```
+
+Each test uses an empty temporary database; Strava and Garmin answers are put in the cache, so nothing is fetched.
+`tests/test_targets.py` freezes the daily goal and macros in the three expenditure modes (fixed goal, Strava, Garmin).
+
+## Coach (in progress)
+
+`docs/coach/` holds the specs of a training coach and how it plugs into Kcal (`INTEGRATION-kcal.md`). Step 1 is done:
+the daily goal is computed in one place, `server/targets.py` (`GET /api/targets`), used by the Jour screen and the Récap.
 
 ## Running
 
