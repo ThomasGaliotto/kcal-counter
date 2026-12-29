@@ -1,7 +1,7 @@
 """Coach data in SQLite: activities and import status."""
 
 import json
-from datetime import datetime
+from datetime import date, datetime
 
 from . import importer
 
@@ -104,3 +104,68 @@ def save_verdict(conn, event_id: int, bilan_id: int, v: dict) -> None:
 
 def events(conn, user_id: int) -> list[dict]:
     return [dict(r) for r in conn.execute("SELECT * FROM coach_events WHERE user_id = ? ORDER BY day", (user_id,))]
+
+
+# ---------- trajectory, remarks, pauses ----------
+def save_trajectory(conn, event_id: int, points: list, start_level: str) -> int:
+    """A new version of the expected weekly volume (older versions are kept)."""
+    row = conn.execute("SELECT MAX(version) AS v FROM coach_trajectories WHERE event_id = ?", (event_id,)).fetchone()
+    version = (row["v"] or 0) + 1
+    now = datetime.now().isoformat(timespec="seconds")
+    for week, expected in points:
+        conn.execute("INSERT INTO coach_trajectories (event_id, version, week, expected, created_at, start_level) "
+                     "VALUES (?, ?, ?, ?, ?, ?)", (event_id, version, week.isoformat(), expected, now, start_level))
+    if not points:  # race too close for any progression week: an empty version still records the start level
+        conn.execute("INSERT INTO coach_trajectories (event_id, version, week, expected, created_at, start_level) "
+                     "VALUES (?, ?, '', 0, ?, ?)", (event_id, version, now, start_level))
+    return version
+
+
+def trajectory(conn, event_id: int) -> tuple[dict, str] | None:
+    """Latest version: ({Monday: expected}, verdict level when it was set), or None."""
+    row = conn.execute("SELECT MAX(version) AS v FROM coach_trajectories WHERE event_id = ?", (event_id,)).fetchone()
+    if not row["v"]:
+        return None
+    rows = conn.execute("SELECT week, expected, start_level FROM coach_trajectories WHERE event_id = ? AND version = ?",
+                        (event_id, row["v"])).fetchall()
+    return {date.fromisoformat(r["week"]): r["expected"] for r in rows if r["week"]}, rows[0]["start_level"]
+
+
+def active_pause(conn, user_id: int) -> dict | None:
+    row = conn.execute("SELECT * FROM coach_pauses WHERE user_id = ? AND end IS NULL ORDER BY id DESC LIMIT 1",
+                       (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def remark_of_week(conn, event_id: int, week: str) -> dict | None:
+    row = conn.execute("SELECT * FROM coach_remarks WHERE event_id = ? AND week = ?", (event_id, week)).fetchone()
+    return dict(row) if row else None
+
+
+def last_remark(conn, event_id: int, before: str | None = None) -> dict | None:
+    row = conn.execute("SELECT * FROM coach_remarks WHERE event_id = ? AND week < ? ORDER BY week DESC LIMIT 1",
+                       (event_id, before or "9999")).fetchone()
+    return dict(row) if row else None
+
+
+def put_remark(conn, event_id: int, week: str, status: str, adherence, text: str, notify: bool) -> None:
+    """The week's remark: created, or updated in place (one per race and week)."""
+    cur = remark_of_week(conn, event_id, week)
+    now = datetime.now().isoformat(timespec="seconds")
+    if not cur:
+        conn.execute("INSERT INTO coach_remarks (event_id, week, created_at, status, adherence, text, notify) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?)", (event_id, week, now, status, adherence, text, int(notify)))
+    elif (cur["status"], cur["text"]) != (status, text):
+        seen = cur["seen_at"] if cur["status"] == status else None  # a new status is flagged again
+        conn.execute("UPDATE coach_remarks SET status = ?, adherence = ?, text = ?, notify = ?, seen_at = ? WHERE id = ?",
+                     (status, adherence, text, int(notify), seen, cur["id"]))
+
+
+def unseen(conn, user_id: int) -> int:
+    return conn.execute("SELECT COUNT(*) FROM coach_remarks r JOIN coach_events e ON e.id = r.event_id "
+                        "WHERE e.user_id = ? AND r.notify = 1 AND r.seen_at IS NULL", (user_id,)).fetchone()[0]
+
+
+def mark_seen(conn, user_id: int) -> None:
+    conn.execute("UPDATE coach_remarks SET seen_at = ? WHERE seen_at IS NULL AND event_id IN "
+                 "(SELECT id FROM coach_events WHERE user_id = ?)", (datetime.now().isoformat(timespec="seconds"), user_id))

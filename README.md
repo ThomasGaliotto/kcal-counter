@@ -255,6 +255,18 @@ Each test uses an empty temporary database; Strava and Garmin answers are put in
   ratio the most. A discouraged race shows a realistic distance and the first date it would become realistic. Low
   confidence makes the verdict provisional. Parameters: `server/coach/rules.py` (versioned); computation:
   `server/coach/engine.py` (pure functions); level and verdicts are kept as history (`coach_bilans`, `coach_verdicts`).
+- Step 4: weekly follow-up. Each race gets an expected trajectory (`coach_trajectories`, versioned), starting the
+  Monday after it is created: the same weekly growth as the projection, 70 % of the volume on lighter weeks. Adherence
+  = volume done / expected over the last 3 full weeks: ≥ 0.80 *dans les temps*, ≥ 0.60 *à surveiller*, below *à
+  risque*. A week without session is at least *à surveiller*; under 3 weeks of follow-up, adherence alone never says
+  *à risque*; a realistic race turned risky is *à risque*, one turned discouraged is *compromis*. Imports older than
+  7 days (or a failed last import) give *à synchroniser* and no conclusion. One remark per race and week
+  (`coach_remarks`): race, figures, consequence, next step, never "catch up". A red dot on the Coach tab when a
+  status changed (not again if it stays the same). Actions: resume a recomputed plan (from the real level), reduce
+  the race, priority B/C, pause. **Suspendre le suivi** (illness, injury, other; `coach_pauses`) stops remarks;
+  resuming replans every race from the real level. Remarks can be turned off per race; the status stays visible.
+  API: `GET /api/coach/notifications`, `POST /api/coach/remarks/seen`, `PATCH /api/coach/events/{id}`,
+  `POST /api/coach/events/{id}/action`, `POST /api/coach/pause`, `POST /api/coach/pause/end`.
 
 ## Running
 

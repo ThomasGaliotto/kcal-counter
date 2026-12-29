@@ -43,3 +43,9 @@ CONFIDENCE_MEDIUM = 4     # at least 4 weeks of history
 REALISTIC, RISKY = 0.65, 0.50  # ratio = projected long outing / race demand
 RELAX = 1.25                   # limiting factor: each factor in turn made 25 % better
 ALT_MAX_WEEKS = 52             # alternative date: searched up to a year later
+
+# Weekly follow-up (section 7)
+LIGHT_WEEK_SHARE = 0.70        # expected volume of a lighter week: 70 % of the current volume
+FOLLOW_WEEKS = 3               # adherence over the last 3 full weeks
+ON_TRACK, WATCH = 0.80, 0.60   # adherence thresholds
+SYNC_MAX_DAYS = 7              # older data: no conclusion

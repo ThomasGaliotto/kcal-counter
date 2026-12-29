@@ -217,6 +217,35 @@ def db() -> sqlite3.Connection:
             data TEXT NOT NULL,                -- JSON: weekly volume, long outing, active weeks, trend, confidence
             rules_version TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS coach_trajectories (  -- expected weekly volume, kept until the race is changed
+            event_id INTEGER NOT NULL REFERENCES coach_events(id) ON DELETE CASCADE,
+            version INTEGER NOT NULL,
+            week TEXT NOT NULL,                -- Monday, YYYY-MM-DD
+            expected REAL NOT NULL,            -- in the sport's unit
+            created_at TEXT NOT NULL,
+            start_level TEXT NOT NULL,         -- verdict level when it was set (to see it worsen)
+            PRIMARY KEY (event_id, version, week)
+        );
+        CREATE TABLE IF NOT EXISTS coach_remarks (  -- at most one per race and week
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL REFERENCES coach_events(id) ON DELETE CASCADE,
+            week TEXT NOT NULL,                -- Monday of the week it belongs to
+            created_at TEXT NOT NULL,
+            status TEXT NOT NULL,              -- dans_les_temps | a_surveiller | a_risque | compromis
+            adherence REAL,
+            text TEXT NOT NULL,
+            notify INTEGER NOT NULL DEFAULT 0, -- the status changed: flagged on the Coach tab until seen
+            seen_at TEXT,
+            action TEXT,                       -- action chosen by the user
+            UNIQUE (event_id, week)
+        );
+        CREATE TABLE IF NOT EXISTS coach_pauses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            reason TEXT NOT NULL,              -- maladie | blessure | autre
+            start TEXT NOT NULL,
+            end TEXT
+        );
         CREATE TABLE IF NOT EXISTS coach_verdicts ( -- kept as history (never overwritten)
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             event_id INTEGER NOT NULL REFERENCES coach_events(id) ON DELETE CASCADE,
@@ -229,6 +258,8 @@ def db() -> sqlite3.Connection:
         );
         """
     )
+    if "remarks_enabled" not in _columns(conn, "coach_events"):
+        conn.execute("ALTER TABLE coach_events ADD COLUMN remarks_enabled INTEGER NOT NULL DEFAULT 1")
     if not had_portions:
         from .portions import backfill  # late import: portions uses db()
         backfill(conn)

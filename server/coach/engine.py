@@ -178,3 +178,100 @@ def verdict(level: dict, event: dict, max_hours_week: float | None, today: date)
             "ceiling": round(ceil, 1) if ceil != math.inf else None,
             "limiting": limiting, "provisional": provisional, "answer": answer,
             "reasons": reasons, "alternative": alternative, "rules_version": rules.VERSION}
+
+
+# ---------- weekly follow-up (section 7) ----------
+STATUSES = ["dans_les_temps", "a_surveiller", "a_risque", "compromis"]  # by severity
+STATUS_LABEL = {"dans_les_temps": "dans les temps", "a_surveiller": "à surveiller", "a_risque": "objectif à risque",
+                "compromis": "objectif compromis", "en_pause": "en pause", "synchro": "à synchroniser"}
+
+
+def trajectory(sport: str, volume: float, ceil: float, start_monday: date, weeks: int) -> list[tuple[date, float]]:
+    """Expected volume of each progression week, from the week starting on start_monday.
+    Same growth as the projection; a lighter week expects 70 % of the current volume."""
+    p = rules.SPORTS[sport]
+    v = min(max(volume, p["volume_min"]), ceil)
+    out = []
+    for s in range(1, weeks + 1):
+        if s % p["recovery_every"] == 0:
+            expected = v * rules.LIGHT_WEEK_SHARE
+        else:
+            v = min(v * (1 + p["volume_growth"]), ceil)
+            expected = v
+        out.append((start_monday + timedelta(weeks=s - 1), round(expected, 2)))
+    return out
+
+
+def realized(acts: list[dict], sport: str, today: date, weeks: int = rules.BILAN_WEEKS) -> dict[date, float]:
+    """Volume done each full week, by Monday."""
+    monday = this_monday(today)
+    return {monday - timedelta(weeks=k + 1): v for k, v in enumerate(weekly(acts, sport, today, weeks))}
+
+
+def follow_up(expected: dict[date, float], done: dict[date, float], today: date, start_level: str,
+              current_level: str | None, sync_ok: bool, paused: bool) -> dict:
+    """Status of a race's preparation. The most severe status wins; nothing is concluded during a pause
+    or on stale data; under 3 weeks of follow-up, adherence alone never makes it "at risk"."""
+    if paused:
+        return {"status": "en_pause", "adherence": None, "done": None, "expected": None, "weeks": 0, "empty_weeks": []}
+    if not sync_ok:
+        return {"status": "synchro", "adherence": None, "done": None, "expected": None, "weeks": 0, "empty_weeks": []}
+    monday = this_monday(today)
+    recent = [monday - timedelta(weeks=k) for k in range(1, rules.FOLLOW_WEEKS + 1)]
+    weeks = [w for w in recent if w in expected]
+    exp = sum(expected[w] for w in weeks)
+    real = sum(done.get(w, 0.0) for w in weeks)
+    adherence = real / exp if exp > 0 else None
+    status = "dans_les_temps"
+    if adherence is not None:
+        status = ("dans_les_temps" if adherence >= rules.ON_TRACK else "a_surveiller" if adherence >= rules.WATCH
+                  else "a_risque")
+        if status == "a_risque" and len(weeks) < rules.FOLLOW_WEEKS:
+            status = "a_surveiller"  # too early to call it at risk on adherence
+    empty = [w for w in weeks if done.get(w, 0.0) <= 0]
+    if empty:
+        status = max(status, "a_surveiller", key=STATUSES.index)
+    if start_level == "realiste" and current_level in ("risque", "deconseille"):
+        status = max(status, "a_risque", key=STATUSES.index)
+    if current_level == "deconseille" and start_level != "deconseille":
+        status = "compromis"
+    return {"status": status, "adherence": round(adherence, 2) if adherence is not None else None,
+            "done": round(real, 1), "expected": round(exp, 1), "weeks": len(weeks),
+            "empty_weeks": [w.isoformat() for w in empty]}
+
+
+SPORT_NAME = {"trail": "course", "mtb": "vélo"}
+
+
+def remark_text(name: str, sport: str, fu: dict, alt_km: float | None = None) -> str:
+    """The race, the figures, the consequence, the next step. Never asks to make up for missed volume."""
+    unit = rules.SPORTS[sport]["unit"]
+    head = f"{name}: {STATUS_LABEL[fu['status']]}."
+    if fu["weeks"]:
+        n = fu["weeks"]
+        span = "ces 3 dernières semaines" if n == 3 else "la semaine dernière" if n == 1 else f"ces {n} dernières semaines"
+        fact = f"Tu as fait {fr(fu['done'])} {unit} sur les {fr(fu['expected'])} prévus {span}."
+    else:
+        fact = ""
+    if fu["empty_weeks"] and fu["status"] == "a_surveiller" and (fu["adherence"] or 0) >= rules.WATCH:
+        first = date.fromisoformat(fu["empty_weeks"][0])
+        fact += f" Aucune séance de {SPORT_NAME[sport]} la semaine du {first.day} {MONTHS[first.month - 1]}."
+    consequence = {
+        "dans_les_temps": "Tu es de nouveau dans le rythme prévu.",
+        "a_surveiller": "Si ça continue, ta sortie longue risque d'être un peu courte le jour J.",
+        "a_risque": "À ce rythme, ta sortie longue sera trop courte.",
+        "compromis": "Avec ton niveau actuel, l'épreuve n'est plus réaliste à cette date.",
+    }[fu["status"]]
+    action = {
+        "dans_les_temps": "Continue comme ça.",
+        "a_surveiller": "Tu peux reprendre progressivement cette semaine, sans chercher à rattraper.",
+        "a_risque": "Tu peux reprendre progressivement cette semaine"
+                    + (f" ou viser une distance d'environ {fr(alt_km, 0)} km." if alt_km else "."),
+        "compromis": ("Tu peux viser une distance d'environ " + fr(alt_km, 0) + " km, " if alt_km else "Tu peux ")
+                     + "passer l'épreuve en priorité B ou C, ou choisir une autre date.",
+    }[fu["status"]]
+    return " ".join(x for x in (head, fact.strip(), consequence, action) if x)
+
+
+MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
+          "novembre", "décembre"]

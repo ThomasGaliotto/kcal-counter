@@ -2153,6 +2153,8 @@ function applyFeatures() {
   $("tab-coach").hidden = !me.show_coach;
   document.querySelector(".tabbar").classList.toggle("three", !!me.show_coach);
   if (!me.show_coach && tab === "coach") setTab("day");
+  if (me.show_coach && typeof checkCoachDot === "function") checkCoachDot(); // web/coach.js
+  else $("coach-dot").hidden = true;
   $("macro-cards").hidden = !me.show_macros;
   document.body.classList.toggle("show-macros", !!me.show_macros);
   document.body.classList.toggle("no-water", !me.show_water);

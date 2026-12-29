@@ -378,10 +378,15 @@
    </div>
 
    <div id="coach-view" hidden>
+    <div id="coach-pause" class="card coach-pause" hidden>
+      <p></p>
+      <button id="coach-resume" class="primary coach-btn" type="button">Je reprends l'entraînement</button>
+    </div>
     <section class="recap-section">
       <h2 class="recap-title">🎯 Objectifs</h2>
       <div id="coach-events"></div>
       <button id="coach-add-event" class="add-text" type="button">＋ Ajouter une épreuve</button>
+      <button id="coach-pause-btn" class="link" type="button">🤒 Malade, blessé ou en pause? Suspendre le suivi</button>
     </section>
     <section class="recap-section">
       <h2 class="recap-title">📈 Mon niveau</h2>
@@ -488,6 +493,7 @@
     <button id="tab-coach" class="tab" type="button" role="tab" aria-selected="false" hidden>
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4" r="2"/><path d="M7 21l3-6 3 2v5M10 15l1-5 4 3 3-1M11 10l-3 1-2 3"/></svg>
       <span>Coach</span>
+      <span id="coach-dot" class="tab-dot" hidden></span>
     </button>
   </nav>
 
