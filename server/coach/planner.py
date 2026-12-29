@@ -98,6 +98,7 @@ def create(conn, ctx: dict, today: date, reason: str = "Plan créé à partir de
     data.update(conflicts=r["conflicts"], warnings=r["warnings"])
     weeks = plan.build(r["phases"], origin | {"monday": date.fromisoformat(origin["monday"])},
                        {**_ctx_for_build(ctx, data), "from_day": today})
+    data["season"] = plan.season_of(weeks, r["phases"], ctx["events"], ctx["eph"])
     sessions = [s for s in _sessions_of(weeks) if s["day"] >= today]
     return _save(conn, ctx, "creation", reason, "active", today, data, r["phases"], sessions)
 
@@ -139,6 +140,7 @@ def regenerate(conn, ctx: dict, today: date, kind: str, reason: str, new_phases:
     hard_before = [s["day"] for s in old if s["day"] < today and s["status"] != "manquee"
                    and library.get(s["session_type"])["legs_hard"]]
     weeks = plan.build(phase_list, origin, {**_ctx_for_build(ctx, data), "from_day": today, "hard_before": hard_before})
+    data["season"] = plan.season_of(weeks, phase_list, ctx["events"], ctx["eph"])
     sessions = _merge(old, _sessions_of(weeks), today)
     sig = plan.signature(phase_list)
     if new_phases and sig != plan.signature(old_phases) and not force:
@@ -206,6 +208,10 @@ def ensure(conn, user: dict, today: date) -> dict | None:
                else "Nouveau cycle: le plan précédent est terminé.")
         cur = store.plan_version(conn, user["id"])
     paused = bool(store.active_pause(conn, user["id"]))
+    if cur["rules_version"] != rules.VERSION and not paused:  # built with older rules: the coming days follow the new ones
+        regenerate(conn, ctx, today, "regles", "Règles du coach mises à jour: la course et le vélo progressent "
+                   "maintenant ensemble.", new_phases=True, force=True)
+        cur = store.plan_version(conn, user["id"])
     sessions = _sync(conn, cur, ctx, today)
     if cur["data"].get("last_monday") != engine.this_monday(today).isoformat() and not paused:
         _review_monday(conn, ctx, cur, sessions, today)

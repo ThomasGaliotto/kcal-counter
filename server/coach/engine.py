@@ -280,3 +280,69 @@ def remark_text(name: str, sport: str, fu: dict, alt_km: float | None = None, ca
 
 MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
           "novembre", "décembre"]
+
+
+# ---------- races prepared together (trail and bike in the same season) ----------
+def hm_text(minutes: float) -> str:
+    """2 h 30, 45 min."""
+    m = int(round(minutes / 15) * 15) if minutes >= 60 else int(round(minutes))
+    h, r = divmod(m, 60)
+    return f"{h} h {r:02d}" if h and r else f"{h} h" if h else f"{r} min"
+
+
+def plan_verdict(v: dict, event: dict, best_min: float, eph: float, limited: bool) -> dict:
+    """The verdict of a race prepared after another A race, from the longest session the plan gives it.
+    v: the brique 1 verdict (same race, from today); best_min: longest planned session of the race's sport
+    in its preparation; limited: the days available shorten its preparation."""
+    sport = event["sport"]
+    need = v["demand"]
+    best = best_min / 60 * eph if sport == "trail" else best_min / 60
+    ratio = best / need
+    lvl = level_of(ratio)
+    what = "ta sortie longue" if sport == "trail" else "ta sortie VTT la plus longue"
+    unit = "km-effort" if sport == "trail" else "h"
+    where = "du parcours" if sport == "trail" else "estimées de l'épreuve"
+    reach = (f"D'après ton plan (course et vélo ensemble), {what} atteindra {fr(best, 1)} {unit} "
+             f"sur les {fr(need, 1)} {where}.")
+    reasons = [reach] + [r for r in v["reasons"][1:] if not r.startswith(("Facteur limitant", "Disponibilités non"))]
+    limiting = "ceiling" if limited else v["limiting"]
+    if limiting:
+        reasons.insert(1, f"Facteur limitant: {FACTORS[limiting]}.")
+    alternative = None
+    if lvl == "deconseille":
+        alternative = {"distance_km": round(event["distance_m"] / 1000 * (best / rules.REALISTIC) / need, 1), "date": None}
+    answer = {"realiste": "Plan complet possible.", "risque": "Objectif « finir »: vise d'abord l'arrivée.",
+              "deconseille": "Une distance plus courte ou une date plus lointaine serait plus raisonnable."}[lvl]
+    return {**v, "level": lvl, "label": LEVELS[lvl], "ratio": round(ratio, 2), "projected_long": round(best, 1),
+            "limiting": limiting, "answer": answer, "reasons": reasons, "alternative": alternative, "basis": "plan"}
+
+
+SPORT_LONG = {"trail": "la course à pied", "mtb": "le VTT"}
+SPORT_LONG_CAP = {"trail": "La course à pied", "mtb": "Le VTT"}
+SPORT_ONE = {"trail": "une sortie course", "mtb": "une sortie VTT"}
+
+
+def directions(event: dict, block: dict | None, later: dict | None, need_min: float | None, limited: bool,
+               days_given: bool) -> list[str]:
+    """What to aim at, as the plan does it: which sport to lengthen, which to keep, and what the days available
+    must allow. block: the race prepared now; later: the next A race in the other sport."""
+    out = []
+
+    def keep(sport):
+        return f"au moins {SPORT_ONE[sport]} par semaine"
+
+    if block and block["id"] == event["id"]:
+        line = f"Jusqu'à « {event['name']} »: allonge {SPORT_LONG[event['sport']]}"
+        out.append(line + (f" et garde {keep(later['sport'])}: elle prépare « {later['name']} »." if later else "."))
+    elif block and block["sport"] != event["sport"]:
+        out.append(f"Jusqu'à « {block['name']} »: allonge {SPORT_LONG[block['sport']]} et garde {keep(event['sport'])}. "
+                   f"Ensuite {SPORT_LONG[event['sport']]} prend le relais pour « {event['name']} ».")
+    if limited and need_min:
+        need = f"« {event['name']} » demande des sorties d'environ {hm_text(need_min)}"
+        if days_given:
+            out.append(f"{need}: tes jours disponibles écourtent les séances. Libère plus de temps sur 1 ou 2 jours, "
+                       "surtout le week-end.")
+        else:
+            out.append(f"{need}. Indique tes jours disponibles (⏱️ Disponibilités): sans eux, le coach compte "
+                       "1 h 15 par jour en semaine et 4 h le week-end, et ça limite la préparation.")
+    return out

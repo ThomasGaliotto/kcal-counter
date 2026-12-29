@@ -1,7 +1,7 @@
 // Service worker: lets the app open and show the last known data without a connection.
 // Network first everywhere (the server always has the freshest version); the cache is only a fallback.
 // Meals saved offline are queued by the page itself (app.js, IndexedDB), not here.
-const SHELL = "kcal-shell-v9";
+const SHELL = "kcal-shell-v10";
 const DATA = "kcal-data-v1";
 const SHELL_FILES = ["/", "/app.js", "/coach.js", "/style.css", "/manifest.webmanifest", "/logo.svg", "/icon-192.png", "/favicon-32.png"];
 // read-only API answers worth showing offline (per signed-in user: the page clears them on logout)

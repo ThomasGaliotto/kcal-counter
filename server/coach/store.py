@@ -107,28 +107,38 @@ def events(conn, user_id: int) -> list[dict]:
 
 
 # ---------- trajectory, remarks, pauses ----------
-def save_trajectory(conn, event_id: int, points: list, start_level: str) -> int:
+def save_trajectory(conn, event_id: int, points: list, start_level: str, basis: str | None = None) -> int:
     """A new version of the expected weekly volume (older versions are kept)."""
     row = conn.execute("SELECT MAX(version) AS v FROM coach_trajectories WHERE event_id = ?", (event_id,)).fetchone()
     version = (row["v"] or 0) + 1
     now = datetime.now().isoformat(timespec="seconds")
     for week, expected in points:
-        conn.execute("INSERT INTO coach_trajectories (event_id, version, week, expected, created_at, start_level) "
-                     "VALUES (?, ?, ?, ?, ?, ?)", (event_id, version, week.isoformat(), expected, now, start_level))
+        conn.execute("INSERT INTO coach_trajectories (event_id, version, week, expected, created_at, start_level, basis) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?)", (event_id, version, week.isoformat(), expected, now, start_level, basis))
     if not points:  # race too close for any progression week: an empty version still records the start level
-        conn.execute("INSERT INTO coach_trajectories (event_id, version, week, expected, created_at, start_level) "
-                     "VALUES (?, ?, '', 0, ?, ?)", (event_id, version, now, start_level))
+        conn.execute("INSERT INTO coach_trajectories (event_id, version, week, expected, created_at, start_level, basis) "
+                     "VALUES (?, ?, '', 0, ?, ?, ?)", (event_id, version, now, start_level, basis))
     return version
 
 
-def trajectory(conn, event_id: int) -> tuple[dict, str] | None:
-    """Latest version: ({Monday: expected}, verdict level when it was set), or None."""
+def trajectory(conn, event_id: int) -> tuple[dict, str, str | None] | None:
+    """Latest version: ({Monday: expected}, verdict level when it was set, how it was computed), or None."""
     row = conn.execute("SELECT MAX(version) AS v FROM coach_trajectories WHERE event_id = ?", (event_id,)).fetchone()
     if not row["v"]:
         return None
-    rows = conn.execute("SELECT week, expected, start_level FROM coach_trajectories WHERE event_id = ? AND version = ?",
-                        (event_id, row["v"])).fetchall()
-    return {date.fromisoformat(r["week"]): r["expected"] for r in rows if r["week"]}, rows[0]["start_level"]
+    rows = conn.execute("SELECT week, expected, start_level, basis FROM coach_trajectories "
+                        "WHERE event_id = ? AND version = ?", (event_id, row["v"])).fetchall()
+    return ({date.fromisoformat(r["week"]): r["expected"] for r in rows if r["week"]}, rows[0]["start_level"],
+            rows[0]["basis"])
+
+
+def rebase_trajectory(conn, event_id: int, start_level: str, basis: str | None, week: str) -> None:
+    """The verdict is now computed another way (the plan now holds the race, or its preparation started):
+    its level becomes the new reference, so a change of method is never read as a drop in level.
+    The week's remark came from the old reference: it goes."""
+    conn.execute("DELETE FROM coach_remarks WHERE event_id = ? AND week = ?", (event_id, week))
+    conn.execute("UPDATE coach_trajectories SET start_level = ?, basis = ? WHERE event_id = ? AND version = "
+                 "(SELECT MAX(version) FROM coach_trajectories WHERE event_id = ?)", (start_level, basis, event_id, event_id))
 
 
 def active_pause(conn, user_id: int) -> dict | None:

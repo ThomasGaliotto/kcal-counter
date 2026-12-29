@@ -102,13 +102,21 @@ def test_c_race_replaces_the_key_session():
 
 # ---------- lot 3: weeks ----------
 def growth_ok(weeks, sport, factor=1 + rules.SPORTS["trail"]["volume_growth"], floor=150):
-    prev = None
+    """+8 % a week per sport; the bike, when it leads, may take the time the running gives up (+25 % at most),
+    the running + bike total still within +8 %."""
+    prev = prev_total = None
     for w in weeks:
-        m = sum(s["minutes"] for s in w["sessions"] if s["sport"] == sport and s["role"] != "epreuve")
+        mins = {s: sum(x["minutes"] for x in w["sessions"] if x["sport"] == s and x["role"] != "epreuve")
+                for s in ("trail", "mtb")}
+        m, total = mins[sport], mins["trail"] + mins["mtb"]
         if w["phase"] in plan.PROGRESSION + ("entretien",) and not w["light"]:
-            if prev is not None and m > max(prev * factor, floor) + 2:
+            f = 1 + rules.RUN_TO_BIKE if sport == "mtb" and w["sport"] == "mtb" else factor
+            if prev is not None and m > max(prev * f, floor) + 3:
                 return f"{w['monday']}: {prev} -> {m}"
-            prev = m
+            transfer = sport == "mtb" and prev is not None and m > max(prev * factor, floor) + 2
+            if transfer and total > max(prev_total * factor, floor) + 5:  # the bike took more than the running gave
+                return f"{w['monday']}: total {prev_total} -> {total}"
+            prev, prev_total = m, total
     return None
 
 
@@ -325,6 +333,27 @@ def test_new_a_race_needs_confirmation_then_counts_in_the_verdict(client):
     assert v["proposed"] is None and any(p["event"] == "Roc" and p["label"] == "Transition" for p in v["phases"])
     roc = next(e for e in client.get("/api/coach/events").json()["events"] if e["name"] == "Roc")
     assert roc["verdict"]["prep_start"] and "après la récupération de « Trail Ethias »" in roc["verdict"]["reasons"][1]
+    # judged on the plan (bike kept during the trail block), not from a volume frozen until then
+    assert roc["verdict"]["basis"] == "plan" and roc["verdict"]["reasons"][0].startswith("D'après ton plan")
+    # the reference moved with the method: a change of method is never "objectif compromis"
+    assert roc["follow_up"]["status"] == "dans_les_temps" and roc["remark"] is None
+    assert any(d.startswith("Jusqu'à « Trail Ethias »: allonge la course à pied et garde au moins une sortie VTT")
+               for d in roc["verdict"]["directions"])
+    trail = next(e for e in client.get("/api/coach/events").json()["events"] if e["name"] == "Trail Ethias")
+    assert any("elle prépare « Roc »" in d for d in trail["verdict"]["directions"])
+
+
+def test_bike_kept_during_the_trail_block():
+    """The other sport never disappears: at least one session a week, and the volume does not shrink week after
+    week (it did when a too short bike session was dropped)."""
+    weeks = plan.build(plan.phases([TRAIL, ROC], START)["phases"],
+                       {**ORIGIN, "vol": {"trail": 96, "mtb": 81}, "long": {"trail": 100, "mtb": 149}},
+                       ctx([TRAIL, ROC], {"trail": None, "mtb": None}, rules.DAY_DEFAULT))
+    block = [w for w in weeks if w["event_id"] == TRAIL["id"] and w["phase"] in ("base", "specifique")]
+    for w in block:
+        assert any(s["sport"] == "mtb" for s in w["sessions"]), w["monday"]
+    trail = [sum(s["minutes"] for s in w["sessions"] if s["sport"] == "trail") for w in block if not w["light"]]
+    assert trail[-1] > trail[0] * 1.3
 
 
 def test_reject_keeps_the_plan(client):

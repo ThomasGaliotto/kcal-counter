@@ -638,6 +638,9 @@ body.reviewing .gaps { display: none; }
 .v-deconseille { background: var(--danger); }
 .ce-reasons { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
 .ce-reasons li { margin: 2px 0; }
+.ce-directions { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: var(--bg); }
+.ce-directions ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
+.ce-directions li { margin: 2px 0; }
 .ce-alt { margin: 8px 0 0; font-size: 13px; }
 .ce-follow { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
 .status { display: inline-block; padding: 2px 8px; border-radius: 6px; font-weight: 700; font-size: 12px; color: #0f1115; }

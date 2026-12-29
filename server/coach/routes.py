@@ -84,7 +84,7 @@ def _new_trajectory(conn, ev: dict, level: dict, hours: float | None, verdict: d
     weeks = engine.progression_weeks(today, race, ev["sport"])
     start = engine.this_monday(today) + timedelta(weeks=1)
     points = engine.trajectory(ev["sport"], level["weekly_volume"], engine.ceiling(ev["sport"], hours, level), start, weeks)
-    store.save_trajectory(conn, ev["id"], points, verdict["level"])
+    store.save_trajectory(conn, ev["id"], points, verdict["level"], verdict.get("basis"))
 
 
 def _shorter_km(ev: dict, v: dict) -> float | None:
@@ -110,19 +110,47 @@ def _remark(conn, ev: dict, fu: dict, v: dict, today: date, causes: list[str] | 
     return store.remark_of_week(conn, ev["id"], week) or store.last_remark(conn, ev["id"])
 
 
-def _verdict(level: dict, ev: dict, hours: float | None, today: date, phase_list: list, names: dict) -> dict:
-    """Brique 1 verdict; for an A race after another A race, the progression starts after the recovery of the
-    first one, from the volume kept up in this sport, assumed stable until then (brique 2, section 7)."""
+def _season(conn, user_id: int, today: date) -> dict:
+    """What the verdicts need from the active plan: its phases and sessions, the longest day, the races."""
+    cur = store.plan_version(conn, user_id)
+    days = store.days(conn, user_id)
+    caps = {k: days.get(k, 0) for k in range(7)} if days else dict(rules.DAY_DEFAULT)
+    evs = store.events(conn, user_id)
+    return {"phases": store.phases_of(conn, cur["id"]) if cur else [], "sessions": store.planned(conn, cur["id"]) if cur else [],
+            "day_cap": max(caps.values()), "days_given": bool(days), "data": cur["data"] if cur else {},
+            "events": evs, "names": {e["id"]: e["name"] for e in evs}}
+
+
+def _verdict(level: dict, ev: dict, hours: float | None, today: date, season: dict, eph: float) -> dict:
+    """Brique 1 verdict, from today. For an A race prepared after another A race, the progression is not frozen
+    until then: both sports are trained together, so the verdict comes from the longest session the plan gives
+    the race (brique 2, section 7, adapted). The directions say which sport to lengthen and which to keep."""
     race = date.fromisoformat(ev["day"])
+    v = engine.verdict(level, {**ev, "day": race}, hours, today)
+    phase_list, names = season["phases"], season["names"]
+    sport = ev["sport"]
+    need_min = rules.REALISTIC * (v["demand"] / eph * 60 if sport == "trail" else v["demand"] * 60)
     start = plan.prep_start(phase_list, ev["id"]) if ev["priority"] == "A" and phase_list else None
-    if not start or start <= today:
-        return engine.verdict(level, {**ev, "day": race}, hours, today)
-    v = engine.verdict(level, {**ev, "day": race}, hours, start)
-    prev = next((p for p in phase_list if p["type"] == "recuperation" and p["end"] == start - timedelta(days=1)), None)
-    after = f", après la récupération de « {names[prev['event_id']]} »" if prev and prev["event_id"] in names else ""
-    v["reasons"].insert(1, f"Préparation comptée à partir du {adapt.day_text(start)}{after}: ton volume actuel "
-                           "est supposé entretenu jusque-là. Le verdict sera recalculé à ce moment.")
-    v["prep_start"] = start.isoformat()
+    mine = [p for p in phase_list if p["event_id"] == ev["id"] and p["type"] in plan.PROGRESSION]
+    best = max((s["minutes"] for s in season["sessions"] if s["sport"] == sport and s["role"] != "epreuve"
+                and mine and min(p["start"] for p in mine) <= s["day"] <= max(p["end"] for p in mine)), default=None)
+    info = (season["data"].get("season") or {}).get(str(ev["id"])) or {}
+    limited = best is not None and best < need_min and (info.get("days_limited") or best >= season["day_cap"] - 1)
+    if start and start > today and best is not None:
+        v = engine.plan_verdict(v, ev, best, eph, limited)
+        prev = next((p for p in phase_list if p["type"] == "recuperation" and p["end"] == start - timedelta(days=1)), None)
+        after = f", après la récupération de « {names[prev['event_id']]} »" if prev and prev["event_id"] in names else ""
+        v["reasons"].insert(1, f"{engine.SPORT_LONG_CAP[sport]} prend le relais le {adapt.day_text(start)}"
+                               f"{after}; d'ici là, le plan le garde chaque semaine.")
+        v["prep_start"] = start.isoformat()
+    # the race prepared now, and the next A race in the other sport
+    ph = plan.phase_of(phase_list, engine.this_monday(today)) if phase_list else None
+    block = next((e for e in season["events"] if ph and e["id"] == ph["event_id"]), None)
+    later = next((e for e in season["events"] if e["priority"] == "A" and e["sport"] != sport and e["day"] > ev["day"]
+                  and e["status"] == "active"), None)
+    other = later or (block if block and block["sport"] != sport else None)
+    v["directions"] = engine.directions(ev, block, later, need_min, limited, season["days_given"]) \
+        if phase_list and other else []
     return v
 
 
@@ -157,24 +185,27 @@ def _with_verdicts(conn, user_id: int, today: date) -> list[dict]:
     done = {s: engine.realized(acts, s, today) for s in SPORTS}
     sync_ok, paused = _sync_ok(conn, user_id, today), bool(store.active_pause(conn, user_id))
     cur = store.plan_version(conn, user_id)
-    phase_list = store.phases_of(conn, cur["id"]) if cur else []
+    season = _season(conn, user_id, today)
+    phase_list = season["phases"]
     eph = level["trail"]["effort_per_hour"] or rules.SPORTS["trail"]["effort_per_hour"]
     birth = conn.execute("SELECT birth_year FROM users WHERE id = ?", (user_id,)).fetchone()[0]
     hrmax = load.hr_max(birth, today)
-    evs = store.events(conn, user_id)
-    names = {e["id"]: e["name"] for e in evs}
+    evs = season["events"]
     out = []
     for ev in evs:
         race = date.fromisoformat(ev["day"])
         ev["verdict"] = ev["follow_up"] = ev["remark"] = None
         if race > today:
-            v = _verdict(level[ev["sport"]], ev, avail.get(ev["sport"]), today, phase_list, names)
+            v = _verdict(level[ev["sport"]], ev, avail.get(ev["sport"]), today, season, eph)
             store.save_verdict(conn, ev["id"], bilan_ids[ev["sport"]], v)
             traj = store.trajectory(conn, ev["id"])
             if traj is None:  # race created before the follow-up existed
                 _new_trajectory(conn, ev, level[ev["sport"]], avail.get(ev["sport"]), v, today)
                 traj = store.trajectory(conn, ev["id"])
-            expected, start_level = traj
+            expected, start_level, basis = traj
+            if basis != v.get("basis"):  # computed another way since: not a drop in level
+                store.rebase_trajectory(conn, ev["id"], v["level"], v.get("basis"), engine.this_monday(today).isoformat())
+                start_level = v["level"]
             if cur:  # the expected volume comes from the accepted plan
                 expected = {**expected, **(planner.expected_volume(conn, user_id, ev["sport"], eph) or {})}
             fu = engine.follow_up(expected, done[ev["sport"]], today, start_level, v["level"], sync_ok, paused)
@@ -195,11 +226,13 @@ def _replan(conn, user_id: int, event_ids: list[int] | None, today: date) -> Non
     """New trajectories from the current level: after a race is changed, on "resume the recomputed plan",
     or when a pause ends."""
     level, avail = _level(conn, user_id, today), store.availability(conn, user_id)
-    for ev in store.events(conn, user_id):
+    season = _season(conn, user_id, today)
+    eph = level["trail"]["effort_per_hour"] or rules.SPORTS["trail"]["effort_per_hour"]
+    for ev in season["events"]:
         race = date.fromisoformat(ev["day"])
         if race <= today or (event_ids is not None and ev["id"] not in event_ids):
             continue
-        v = engine.verdict(level[ev["sport"]], {**ev, "day": race}, avail.get(ev["sport"]), today)
+        v = _verdict(level[ev["sport"]], ev, avail.get(ev["sport"]), today, season, eph)  # same as the follow-up
         _new_trajectory(conn, ev, level[ev["sport"]], avail.get(ev["sport"]), v, today)
 
 

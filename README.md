@@ -290,8 +290,15 @@ Each test uses an empty temporary database; Strava and Garmin answers are put in
     before today never change, and a recalculation without new data makes no new version.
   - **Versions** (`coach_plans`, `coach_phases`, `coach_planned`): each change shows its reason and can be undone; a
     change of phases (race added, changed, removed) waits for **Appliquer** / **Garder l'ancien**.
-  - **Verdict with several A races**: the second one's progression starts after the first one's recovery, from the
-    volume kept up in its sport (assumed stable until then). Follow-up remarks now use the plan's expected volume and
+  - **Two goals in one season** (deviation from the spec, on purpose: running and cycling build the same aerobic
+    engine). When the next A race is in the other sport, that sport keeps more time during the current block (base
+    35 %, specific 20 %), and outside the taper it never drops below one easy session a week. When the bike leads,
+    its volume may take the time the running gives up (+25 % a week at most, the total still +8 %), never the reverse.
+  - **Verdict with several A races**: the second one is judged on the plan itself, from the longest session the plan
+    gives it before its taper (no volume frozen until its preparation starts). Each race card shows the
+    **🧭 Direction** taken: which sport to lengthen, which to keep, and, when the days available shorten the
+    sessions, the long outing the race needs. The follow-up's reference level moves with the verdict's method, so a
+    change of method is never read as "objectif compromis". Follow-up remarks now use the plan's expected volume and
     add two causes: not enough D+ in the specific phase (under 30 % of the race's, 2 weeks), not enough easy time
     (under 65 % over 3 weeks, from entered or heart-rate RPE).
   - Screens: calendar of the phases (pale = lighter week, 🏁 = race), the week (planned and done, tap a session to

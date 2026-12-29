@@ -173,7 +173,7 @@ def test_pause_suspends_then_resume_replans_without_catching_up(client, setup):
     assert e["follow_up"]["status"] == "en_pause" and e["remark"] is None
     client.post("/api/coach/pause/end")
     with dbmod.db() as conn:
-        expected, _ = store.trajectory(conn, ev["id"])
+        expected = store.trajectory(conn, ev["id"])[0]
     first = min(expected)
     assert first == engine.this_monday(date.today()) + timedelta(weeks=1)  # from next week on
     # from the real level (about 13,75 km-effort a week, floor 10), not from where the old plan was

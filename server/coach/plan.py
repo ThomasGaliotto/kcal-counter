@@ -327,6 +327,10 @@ def build(phase_list: list[dict], origin: dict, ctx: dict) -> list[dict]:
         c_races = sum(e["priority"] == "C" for e in week_races)
         light = ph["type"] in PROGRESSION + ("entretien",) and (k % 4 == 3 or b_race)
         share = _share(ph, idx) if other in practised else 1.0
+        both = other in practised and ph["type"] in rules.SHARE_BOTH and any(
+            p["block"] > ph["block"] and p["sport"] == other and p["event_id"] for p in phase_list)
+        if both:
+            share = rules.SHARE_BOTH[ph["type"]]
         avail = {s: (ctx["avail"].get(s) if ctx["avail"].get(s) is not None else math.inf) for s in OTHER}
         t = {}
         long_week = 0.0
@@ -339,7 +343,10 @@ def build(phase_list: list[dict], origin: dict, ctx: dict) -> list[dict]:
                 for s in OTHER:
                     sh = share if s == dom else 1 - share
                     floor = _floor(s, eph) if s == dom else 0.0
-                    t[s] = min(total * sh, max(vol[s] * grow, floor), avail[s])
+                    own = max(vol[s] * grow, floor)
+                    if s == "mtb" and s == dom:  # the running endurance carries over to the bike, never the reverse
+                        own = max(own, min(total * sh, vol[s] * (1 + rules.RUN_TO_BIKE)))
+                    t[s] = min(total * sh, own, avail[s])
             if ph["type"] in rules.LONG_PHASES:
                 lf, p = _long_floor(dom, eph), rules.SPORTS[dom]
                 if light:
@@ -355,6 +362,9 @@ def build(phase_list: list[dict], origin: dict, ctx: dict) -> list[dict]:
                 if other in practised else 0.0
         else:  # recovery: easy, half the volume
             t = {s: pre[s] * rules.RECOVERY_SHARE for s in OTHER}
+        if other in practised and ph["type"] != "affutage":
+            # the other sport keeps at least one easy session: both goals move on together
+            t[other] = max(t[other], min(library.get(_easy_type(other))["duree_min"], avail[other]))
         if b_race:
             long_week = 0.0  # the B race is the week's long outing
         if ov.get("cut"):
@@ -450,3 +460,23 @@ def check_week(week: dict, prev: dict | None, caps: dict, avail: dict) -> list[s
         if avail.get(sport) is not None and m > avail[sport] + 1:
             bad.append(f"dispo {sport}")
     return bad
+
+
+# ---------- two goals in one season ----------
+def season_of(weeks: list[dict], phase_list: list[dict], events: list[dict], eph: float) -> dict:
+    """For each A race prepared after another one: {ratio: longest session the plan gives it / race duration,
+    days_limited: the days available cut its preparation weeks (sessions shortened to fit)}."""
+    out = {}
+    for ev in events:
+        mine = [p for p in phase_list if p["event_id"] == ev["id"] and p["type"] in PROGRESSION]
+        if ev["priority"] != "A" or not mine or min(p["block"] for p in mine) == 0:
+            continue
+        lo, hi = min(p["start"] for p in mine), max(p["end"] for p in mine)
+        best = max((s["minutes"] for w in weeks for s in w["sessions"]
+                    if s["sport"] == ev["sport"] and s["role"] != "epreuve" and lo <= s["day"] <= hi), default=0)
+        prep = [w for w in weeks if w["event_id"] == ev["id"] and w["phase"] in PROGRESSION and not w["light"]]
+        short = [w for w in prep if sum(s["minutes"] for s in w["sessions"] if s["sport"] in OTHER and s["role"] != "epreuve")
+                 < 0.95 * sum(w["targets"].values())]
+        out[str(ev["id"])] = {"ratio": round(best / race_minutes(ev, eph), 2),
+                              "days_limited": len(short) >= max(2, len(prep) // 4)}
+    return out

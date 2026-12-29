@@ -224,6 +224,7 @@ def db() -> sqlite3.Connection:
             expected REAL NOT NULL,            -- in the sport's unit
             created_at TEXT NOT NULL,
             start_level TEXT NOT NULL,         -- verdict level when it was set (to see it worsen)
+            basis TEXT,                        -- how that verdict was computed: NULL from today, 'plan' from the plan
             PRIMARY KEY (event_id, version, week)
         );
         CREATE TABLE IF NOT EXISTS coach_remarks (  -- at most one per race and week
@@ -358,6 +359,8 @@ def db() -> sqlite3.Connection:
     )
     if "remarks_enabled" not in _columns(conn, "coach_events"):
         conn.execute("ALTER TABLE coach_events ADD COLUMN remarks_enabled INTEGER NOT NULL DEFAULT 1")
+    if "basis" not in _columns(conn, "coach_trajectories"):
+        conn.execute("ALTER TABLE coach_trajectories ADD COLUMN basis TEXT")
     if not had_portions:
         from .portions import backfill  # late import: portions uses db()
         backfill(conn)

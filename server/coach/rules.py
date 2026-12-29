@@ -4,7 +4,7 @@ Starting values, to calibrate. Each bilan and verdict stores the version it was 
 -> bump VERSION, so past verdicts stay explainable.
 """
 
-VERSION = "v1"
+VERSION = "v2"  # v2: running and cycling progress together (two goals in one season)
 
 SPORTS = {
     "trail": {
@@ -58,6 +58,11 @@ MIN_PREP_WEEKS = 4             # under this, the transition is shortened, then t
 RECOVERY_WEEKS = 2             # after an A race
 MAINTENANCE_WEEKS = 4          # "entretien" after the last A race (then a new cycle starts)
 SHARE = {"base": 0.75, "specifique": 0.85, "affutage": 0.90, "recuperation": 0.75, "entretien": 0.75}
+# dominant sport when the next A race is in the other sport: both goals are prepared together
+SHARE_BOTH = {"base": 0.65, "specifique": 0.80}
+# the running endurance carries over to the bike (never the reverse): when the bike leads, its volume may take the
+# time the running gives up, up to +25 % a week, the total still growing by 8 % at most
+RUN_TO_BIKE = 0.25
 TRANSITION_SHARE = (0.50, 0.80)  # dominant sport, from the first to the last transition week
 KEYS = {"transition": 1, "base": 1, "specifique": 1, "affutage": 1, "recuperation": 0, "entretien": 1}  # + long
 LONG_PHASES = ("base", "specifique", "entretien")

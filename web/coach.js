@@ -108,6 +108,7 @@ async function renderCoachEvents() {
       <div class="ce-meta"></div>
       <div class="ce-verdict"></div>
       <ul class="ce-reasons"></ul>
+      <div class="ce-directions" hidden><div class="card-label">🧭 Direction</div><ul></ul></div>
       <p class="ce-alt" hidden></p>
       <div class="ce-follow" hidden></div>
       <div class="ce-actions"><button class="link ce-edit" type="button">Modifier</button><button class="link ce-del" type="button">Supprimer</button></div>`;
@@ -120,11 +121,17 @@ async function renderCoachEvents() {
       card.querySelector(".ce-verdict span:last-child").textContent = v.answer;
       const ul = card.querySelector(".ce-reasons");
       for (const r of v.reasons) ul.append(Object.assign(document.createElement("li"), { textContent: r }));
+      if (v.directions?.length) { // chosen by the plan (server/coach/engine.py directions)
+        const box = card.querySelector(".ce-directions");
+        for (const d of v.directions) box.querySelector("ul").append(Object.assign(document.createElement("li"), { textContent: d }));
+        box.hidden = false;
+      }
       if (v.alternative) {
         const alt = card.querySelector(".ce-alt");
         const date = v.alternative.date && new Date(v.alternative.date + "T12:00:00").toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
         alt.textContent = `Alternative: une épreuve d'environ ${frNum(v.alternative.distance_km, 0)} km au même profil` +
-          (date ? `, ou celle-ci à partir de ${date}.` : `. Avec tes disponibilités actuelles, même plus tard ce ne serait pas réaliste: il faudrait plus de temps par semaine.`) +
+          (date ? `, ou celle-ci à partir de ${date}.` : v.basis === "plan" ? "."
+            : `. Avec tes disponibilités actuelles, même plus tard ce ne serait pas réaliste: il faudrait plus de temps par semaine.`) +
           " Tu peux garder cet objectif, le coach ne le bloque pas.";
         alt.hidden = false;
       }
