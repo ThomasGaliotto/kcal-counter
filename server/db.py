@@ -289,6 +289,30 @@ def db() -> sqlite3.Connection:
             note TEXT
         );
         CREATE INDEX IF NOT EXISTS coach_planned_plan ON coach_planned (plan_id, day);
+        CREATE TABLE IF NOT EXISTS coach_profile (  -- equipment and approximate position (0.1°) for the weather
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            home_trainer INTEGER NOT NULL DEFAULT 0,
+            treadmill INTEGER NOT NULL DEFAULT 0,
+            light INTEGER NOT NULL DEFAULT 0,
+            lat REAL,
+            lon REAL
+        );
+        CREATE TABLE IF NOT EXISTS coach_recos (   -- sessions of the day: the log used to calibrate the rules
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            day TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            inputs TEXT NOT NULL,              -- JSON, never the position
+            level TEXT NOT NULL,
+            main TEXT,                         -- JSON
+            alternative TEXT,                  -- JSON
+            reasons TEXT NOT NULL,             -- JSON
+            choice TEXT,                       -- main | alternative | repos
+            activity_id INTEGER REFERENCES activities(id) ON DELETE SET NULL,
+            rpe INTEGER,
+            pain TEXT,
+            rules_version TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS coach_verdicts ( -- kept as history (never overwritten)
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             event_id INTEGER NOT NULL REFERENCES coach_events(id) ON DELETE CASCADE,

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from ..auth import current_user
 from ..db import db
 from ..limits import RateLimit
-from . import adapt, engine, importer, library, load, plan, planner, rules, store
+from . import adapt, daily, engine, importer, library, load, plan, planner, rules, store, today as td
 
 router = APIRouter(prefix="/api/coach")
 
@@ -451,3 +451,98 @@ def set_rpe(activity_id: int, body: Rpe, user=Depends(current_user)):
         if not store.set_rpe(conn, user["id"], activity_id, body.rpe):
             raise HTTPException(404, "Activité introuvable")
     return {"ok": True}
+
+
+# ---------- session of the day (brique 3) ----------
+class Profile(BaseModel):
+    home_trainer: bool = False
+    treadmill: bool = False
+    light: bool = False
+    lat: float | None = Field(None, ge=-90, le=90)
+    lon: float | None = Field(None, ge=-180, le=180)
+
+
+@router.put("/profile")
+def put_profile(body: Profile, user=Depends(current_user)):
+    """Equipment and approximate position: only kept rounded to 0.1° (about 10 km)."""
+    with db() as conn:
+        return daily.set_profile(conn, user["id"], body.model_dump())
+
+
+@router.get("/today")
+def get_today(user=Depends(current_user)):
+    today = date.today()
+    with db() as conn:
+        cur = daily.latest(conn, user["id"], today)
+        return {"profile": daily.profile(conn, user["id"]), "defaults": daily.defaults(conn, user, today),
+                "reco": daily.view(conn, cur["id"]) if cur else None,
+                "feedback_due": daily.feedback_due(conn, user, today), "pain_zones": list(td.PAIN_ZONES)}
+
+
+class TodayIn(BaseModel):
+    minutes: int = Field(ge=5, le=600)
+    form: int = Field(3, ge=1, le=5)
+    sick: bool = False
+    alarm: bool = False
+    pain_zone: str | None = None
+    pain_strong: bool = False
+    home_trainer: bool | None = None
+    treadmill: bool | None = None
+    light: bool | None = None
+
+
+@router.post("/today")
+def post_today(body: TodayIn, user=Depends(current_user)):
+    if body.pain_zone and body.pain_zone not in td.PAIN_ZONES:
+        raise HTTPException(422, "Zone de douleur inconnue")
+    with db() as conn:
+        return daily.recommend(conn, user, body.model_dump(), datetime.now())
+
+
+class Choice(BaseModel):
+    choice: str = Field(pattern="^(main|alternative|autre|repos)$")
+
+
+@router.post("/today/{reco_id}/choice")
+def post_choice(reco_id: int, body: Choice, user=Depends(current_user)):
+    with db() as conn:
+        try:
+            return daily.choose(conn, user, reco_id, body.choice, datetime.now())
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+
+class Feedback(BaseModel):
+    rpe: int = Field(ge=1, le=10)
+    pain_zone: str | None = None
+
+
+@router.post("/today/{reco_id}/feedback")
+def post_feedback(reco_id: int, body: Feedback, user=Depends(current_user)):
+    if body.pain_zone and body.pain_zone not in td.PAIN_ZONES:
+        raise HTTPException(422, "Zone de douleur inconnue")
+    with db() as conn:
+        try:
+            daily.feedback(conn, user, reco_id, body.rpe, body.pain_zone)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return {"ok": True, "feedback_due": daily.feedback_due(conn, user, date.today())}
+
+
+@router.get("/journal")
+def get_journal(user=Depends(current_user)):
+    with db() as conn:
+        return daily.journal(conn, user["id"])
+
+
+class FreeText(BaseModel):
+    text: str = Field(min_length=2, max_length=500)
+
+
+@router.post("/today/parse")
+async def parse_today(body: FreeText, user=Depends(current_user)):
+    """A sentence ("1 h, jambes lourdes, il pleut") -> the form's fields, by the local model; shown before computing.
+    Only the sentence is sent to the model, never the position."""
+    from ..app import _chat  # late import: app imports this router
+    raw = await _chat({"role": "user", "content": daily.PARSE_PROMPT + body.text}, daily.PARSE_SCHEMA)
+    return daily.clean_parsed(raw)

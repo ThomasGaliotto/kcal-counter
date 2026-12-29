@@ -92,3 +92,6 @@ LOAD_MIN_DAYS = 28
 MISSED_ONE, MISSED_MORE = 0.80, 0.60   # restart volume after 1, or 2+ missed weeks
 HARDER_RPE, HARDER_CUT = 2, 0.85       # RPE +2 twice in a row: next week -15 %
 LOAD_CUT = 0.85
+
+# ---------- Session of the day (docs/coach/SPEC-coach-brique-3.md) ----------
+SHORTEN_MIN = 0.60             # a planned session is shortened down to 60 % of its time, not below

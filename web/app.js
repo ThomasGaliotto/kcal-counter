@@ -125,6 +125,7 @@ async function loadDay() {
   renderGoalCard();
   renderStreak();
   renderGaps(shownDay);
+  if (typeof renderToday === "function") renderToday(shownDay); // web/coach.js, only today with the coach on
 
   // ----- Protein
   const pGoal = targets ? targets.protein_g : proteinGoal();

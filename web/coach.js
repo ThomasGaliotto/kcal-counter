@@ -601,3 +601,287 @@ function askRpe(id, value, name) {
     onSubmit: async ({ rpe }) => { await setRpe(id, rpe); renderCoachHistory(); renderCoachPlan(); },
   });
 }
+
+// ---------- Session of the day (Jour screen, brique 3) ----------
+// Shown only with the coach on and the day shown being today. Weather: Open-Meteo, from a position rounded to 0.1°.
+const LEVEL_UI = { vert: "🟢 Feu vert", orange: "🟠 Séance facile", rouge: "🔴 Récupération", arret: "⛔ Stop" };
+const PAIN_UI = { genou: "Genou", cheville: "Cheville", pied: "Pied", mollet: "Mollet", cuisse: "Cuisse", hanche: "Hanche",
+  dos: "Dos", epaule: "Épaule", bras: "Bras", autre: "Autre" };
+const TIME_CHOICES = [15, 30, 45, 60, 90, 120, 180, 240];
+let todayData = null;
+let todayForm = null;
+let todayMore = false;
+
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+function chipRow(options, current, onPick, label) {
+  const row = el("div", "chips");
+  row.setAttribute("role", "group");
+  if (label) row.setAttribute("aria-label", label);
+  for (const o of options) {
+    const b = el("button", "chip", o.label);
+    b.type = "button";
+    b.classList.toggle("active", o.value === current);
+    b.setAttribute("aria-pressed", o.value === current);
+    b.onclick = () => onPick(o.value);
+    row.append(b);
+  }
+  return row;
+}
+function toggleRow(text, checked, onChange) {
+  const l = el("label", "switch-row");
+  const inp = Object.assign(document.createElement("input"), { type: "checkbox", checked: !!checked });
+  inp.setAttribute("role", "switch");
+  inp.onchange = () => onChange(inp.checked);
+  l.append(el("span", null, text), inp);
+  return l;
+}
+
+async function renderToday(shownDay) {
+  const box = $("today-coach");
+  if (!me.show_coach || shownDay !== todayISO()) { box.hidden = true; return; }
+  try {
+    todayData = await api("/api/coach/today");
+  } catch {
+    box.hidden = true; // offline: the card needs the server
+    return;
+  }
+  if (shownDay !== day) return;
+  const p = todayData.profile, d = todayData.defaults;
+  todayForm = { minutes: d.minutes, form: d.form, pain_zone: d.pain_zone, pain_strong: false, sick: false, alarm: false,
+    home_trainer: p.home_trainer, treadmill: p.treadmill, light: p.light };
+  todayMore = !!d.pain_zone;
+  drawToday();
+}
+
+function drawToday() {
+  const box = $("today-coach");
+  box.hidden = false;
+  box.innerHTML = "";
+  const head = el("div", "today-head");
+  head.append(el("div", "card-label", "🏃 Séance du jour"));
+  box.append(head);
+  const t = todayData;
+  if (t.feedback_due) return drawFeedback(box, t.feedback_due);
+  const r = t.reco;
+  if (r && r.choice && r.choice !== "autre") return drawChosen(box, r);
+  if (r && !r.choice) return drawAnswer(box, r);
+  drawForm(box);
+}
+
+function drawForm(box) {
+  const f = todayForm;
+  const redraw = () => drawToday();
+  const times = [...new Set([...TIME_CHOICES, f.minutes])].sort((a, b) => a - b);
+  box.append(el("p", "hint", "Combien de temps as-tu ?"),
+    chipRow(times.map((m) => ({ value: m, label: mins(m) })), f.minutes, (v) => { f.minutes = v; redraw(); }, "Temps disponible"));
+  box.append(el("p", "hint", "Ta forme (1 épuisé, 5 au top)"),
+    chipRow([1, 2, 3, 4, 5].map((v) => ({ value: v, label: String(v) })), f.form, (v) => { f.form = v; redraw(); }, "Forme"));
+  const more = el("button", "link", todayMore ? "Moins" : "Plus (douleur, malade, matériel, météo)");
+  more.type = "button";
+  more.onclick = () => { todayMore = !todayMore; redraw(); };
+  box.append(more);
+  if (todayMore) {
+    const m = el("div", "today-more");
+    m.append(el("p", "hint", "Une douleur ?"),
+      chipRow([{ value: null, label: "Aucune" }, ...Object.entries(PAIN_UI).map(([value, label]) => ({ value, label }))],
+        f.pain_zone, (v) => { f.pain_zone = v; redraw(); }, "Zone de douleur"));
+    if (f.pain_zone) m.append(toggleRow("Douleur forte ou depuis plusieurs jours", f.pain_strong, (v) => { f.pain_strong = v; }));
+    m.append(toggleRow("Fièvre ou malade", f.sick, (v) => { f.sick = v; }),
+      toggleRow("Douleur poitrine, malaise, essoufflement anormal", f.alarm, (v) => { f.alarm = v; }),
+      el("p", "hint", "Aujourd'hui j'ai:"),
+      toggleRow("Home trainer", f.home_trainer, (v) => { f.home_trainer = v; }),
+      toggleRow("Tapis de course", f.treadmill, (v) => { f.treadmill = v; }),
+      toggleRow("Lampe frontale", f.light, (v) => { f.light = v; }));
+    const pos = todayData.profile.lat != null;
+    const geo = el("button", "link", pos ? "📍 Position approximative enregistrée · mettre à jour" : "📍 Utiliser ma position approximative (météo)");
+    geo.type = "button";
+    geo.onclick = savePosition;
+    m.append(geo, el("p", "hint", "Arrondie à environ 10 km, utilisée seulement pour la météo."));
+    if (pos) {
+      const off = el("button", "link", "Ne plus utiliser ma position");
+      off.type = "button";
+      off.onclick = () => saveProfile({ lat: null, lon: null });
+      m.append(off);
+    }
+    const ta = Object.assign(document.createElement("textarea"), { rows: 2, placeholder: "Ou dis-le en une phrase: « 1 h, jambes lourdes, il pleut »" });
+    ta.id = "today-text";
+    const fill = el("button", "secondary", "Remplir depuis la phrase");
+    fill.type = "button";
+    fill.onclick = () => parseToday(ta.value, fill);
+    m.append(ta, fill);
+    box.append(m);
+  }
+  const go = el("button", "primary today-go", "Proposer une séance");
+  go.type = "button";
+  go.onclick = () => computeToday(go);
+  box.append(go);
+}
+
+function saveProfile(change) {
+  const p = { ...todayData.profile, home_trainer: todayForm.home_trainer, treadmill: todayForm.treadmill, light: todayForm.light, ...change };
+  return api("/api/coach/profile", jsonPut(p)).then((np) => { todayData.profile = np; drawToday(); })
+    .catch((err) => notice(err.message));
+}
+function savePosition() {
+  if (!navigator.geolocation) return notice("Position indisponible sur cet appareil.");
+  navigator.geolocation.getCurrentPosition(
+    (g) => saveProfile({ lat: Math.round(g.coords.latitude * 10) / 10, lon: Math.round(g.coords.longitude * 10) / 10 }),
+    () => notice("Position refusée ou indisponible: la séance sera proposée sans météo."),
+    { enableHighAccuracy: false, maximumAge: 3600e3, timeout: 10e3 });
+}
+
+async function parseToday(text, btn) {
+  if (text.trim().length < 2) return;
+  btn.disabled = true;
+  btn.textContent = "Lecture…";
+  try {
+    const p = await api("/api/coach/today/parse", jsonSend("POST", { text }));
+    for (const k of ["minutes", "form", "pain_zone", "home_trainer"]) if (p[k] != null) todayForm[k] = p[k];
+    for (const k of ["sick", "alarm", "pain_strong"]) todayForm[k] = todayForm[k] || p[k];
+    todayMore = true;
+    drawToday();
+    const ta = $("today-text");
+    if (ta) ta.value = text;
+  } catch (err) {
+    notice(err.message);
+    btn.disabled = false;
+    btn.textContent = "Remplir depuis la phrase";
+  }
+}
+
+async function computeToday(btn) {
+  btn.disabled = true;
+  btn.textContent = "Calcul…";
+  try {
+    const f = todayForm;
+    todayData.reco = await api("/api/coach/today", jsonSend("POST", { ...f, pain_zone: f.pain_zone || null }));
+  } catch (err) {
+    notice(err.message);
+  }
+  drawToday();
+}
+
+function sessionLine(s) {
+  return s.minutes ? `${s.name}, ${mins(s.minutes)}` : s.name;
+}
+function weatherBlock(r) {
+  const w = el("div", "today-weather");
+  const c = r.conditions;
+  if (c && c.text) {
+    const bits = [c.text];
+    if (c.temp_c != null) bits.push(`${Math.round(c.temp_c)} °C` + (c.feels_c != null && Math.round(c.feels_c) !== Math.round(c.temp_c) ? ` (ressenti ${Math.round(c.feels_c)} °C)` : ""));
+    if (c.gust_kmh) bits.push(`rafales ${Math.round(c.gust_kmh)} km/h`);
+    w.append(el("p", null, "🌦️ " + bits.join(", ")));
+  }
+  for (const n of r.weather || []) w.append(el("p", "hint", n));
+  if (c) {
+    const a = Object.assign(el("a", "credit", "Weather data by Open-Meteo.com"), { href: "https://open-meteo.com/", target: "_blank", rel: "noopener" });
+    w.append(a);
+  }
+  return w.children.length ? w : null;
+}
+
+function drawAnswer(box, r) {
+  box.querySelector(".today-head").append(el("span", `level l-${r.level}`, LEVEL_UI[r.level] || ""));
+  if (r.main) {
+    const main = el("button", "today-main");
+    main.type = "button";
+    main.append(el("b", null, sessionLine(r.main)), el("span", null, r.main.structure));
+    main.onclick = () => detailDialog(r.main);
+    box.append(main);
+  }
+  if (r.reasons?.length) box.append(el("p", "today-why", "Pourquoi: " + r.reasons.join(" ")));
+  if (r.advice) box.append(el("p", "today-advice", r.advice));
+  if (r.indoor_version) box.append(el("p", "hint", `Si tu restes à l'intérieur: ${sessionLine(r.indoor_version).toLowerCase()}.`));
+  if (r.alternative) box.append(el("p", "hint", `Sinon: ${sessionLine(r.alternative).toLowerCase()}.`));
+  const wb = weatherBlock(r);
+  if (wb) box.append(wb);
+  const row = el("div", "today-actions");
+  const btn = (text, choice, cls = "secondary") => {
+    const b = el("button", cls, text);
+    b.type = "button";
+    b.onclick = () => chooseToday(r.id, choice);
+    row.append(b);
+  };
+  if (r.main && r.main.type !== "repos") btn("Je la fais", "main", "primary");
+  if (r.alternative) btn("L'alternative", "alternative");
+  if (r.main && r.level !== "arret") btn("Autre chose", "autre");
+  btn(r.main && r.main.type === "repos" ? "OK, repos" : "Repos", "repos");
+  box.append(row);
+  const redo = el("button", "link", "Changer mes réponses");
+  redo.type = "button";
+  redo.onclick = () => { todayData.reco = null; drawToday(); };
+  box.append(redo);
+}
+
+async function chooseToday(id, choice) {
+  try {
+    todayData.reco = await api(`/api/coach/today/${id}/choice`, jsonSend("POST", { choice }));
+  } catch (err) {
+    notice(err.message);
+  }
+  drawToday();
+}
+
+function drawChosen(box, r) {
+  const s = r.choice === "main" ? r.main : r.choice === "alternative" ? r.alternative : null;
+  if (!s || r.choice === "repos") {
+    box.append(el("p", null, "😴 Repos aujourd'hui. Bonne récupération."));
+  } else {
+    const main = el("button", "today-main");
+    main.type = "button";
+    main.append(el("b", null, "✓ " + sessionLine(s)), el("span", null, s.structure));
+    main.onclick = () => detailDialog(s);
+    box.append(main, el("p", "hint", "Après la séance, le coach te demandera ton ressenti une fois l'activité importée."));
+  }
+  const redo = el("button", "link", "Changer d'avis");
+  redo.type = "button";
+  redo.onclick = () => { todayData.reco = null; drawToday(); };
+  box.append(redo);
+}
+
+function detailDialog(s) {
+  const lines = [{ key: "st", type: "note", label: s.structure }];
+  const facts = [s.minutes ? mins(s.minutes) : null, s.elevation_m ? `${Math.round(s.elevation_m)} m D+` : null,
+    s.where === "interieur" ? "en intérieur" : s.where === "exterieur" ? "dehors" : null,
+    s.intensity ? `intensité ${s.intensity}` : null].filter(Boolean);
+  if (facts.length) lines.push({ key: "f", type: "note", label: facts.join(" · ") });
+  if (s.zones?.length) lines.push({ key: "z", type: "note", label: "Sollicite: " + s.zones.join(", ").replaceAll("_", " ") });
+  if (s.equipment?.length) lines.push({ key: "m", type: "note", label: "Matériel: " + s.equipment.join(", ").replaceAll("_", " ") });
+  ask({ title: s.name, fields: lines, submit: "OK", onSubmit: async () => {} });
+}
+
+function drawFeedback(box, due) {
+  const fb = { rpe: null, pain: null };
+  const act = due.activity;
+  box.append(el("p", null, `Comment s'est passée ta séance (${act.name || sessionLine(due.session)}, ${hm(act.duration_s)}) ?`));
+  const draw = () => {
+    box.querySelectorAll(".fb").forEach((n) => n.remove());
+    const w = el("div", "fb");
+    w.append(el("p", "hint", "Effort ressenti (1 très facile, 10 maximal)"),
+      chipRow([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((v) => ({ value: v, label: String(v) })), fb.rpe, (v) => { fb.rpe = v; draw(); }, "Effort ressenti"),
+      el("p", "hint", "Une douleur ?"),
+      chipRow([{ value: null, label: "Aucune" }, ...Object.entries(PAIN_UI).map(([value, label]) => ({ value, label }))],
+        fb.pain, (v) => { fb.pain = v; draw(); }, "Douleur après la séance"));
+    const send = el("button", "primary today-go", "Enregistrer");
+    send.type = "button";
+    send.disabled = !fb.rpe;
+    send.onclick = async () => {
+      try {
+        const res = await api(`/api/coach/today/${due.id}/feedback`, jsonSend("POST", { rpe: fb.rpe, pain_zone: fb.pain }));
+        todayData.feedback_due = res.feedback_due;
+      } catch (err) {
+        return notice(err.message);
+      }
+      drawToday();
+    };
+    w.append(send);
+    box.append(w);
+  };
+  draw();
+}

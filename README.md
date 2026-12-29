@@ -298,6 +298,30 @@ Each test uses an empty temporary database; Strava and Garmin answers are put in
     move it or enter its RPE), the changes. API: `GET /api/coach/plan?week=`, `POST /api/coach/plan/sessions/{id}/move`,
     `POST /api/coach/plan/undo|confirm|reject`, `PUT /api/coach/days`, `PATCH /api/coach/activities/{id}` (RPE),
     `GET /api/coach/library`.
+- Step 6 (brique 3, session of the day), card **🏃 Séance du jour** on the Jour screen, only for today with the coach on:
+  - **Inputs**: time available (prefilled from the time per weekday), form 1 to 5 (default 3); under **Plus**: pain
+    (zone, strong or lasting), fever, chest pain or faintness, today's equipment (home trainer, treadmill, head torch),
+    the approximate position for the weather, or one free sentence read by the local model (`POST
+    /api/coach/today/parse`; the fields are filled in and can be changed before asking; only the sentence is sent).
+  - **Decision** (`server/coach/today.py`, pure and deterministic, versioned): stop first (chest pain: call 112, no
+    session; fever: rest without replacement; pain: no session using that zone, health professional when strong), then
+    a level (red: form ≤ 2, sleep < 5 h or load > 1.5: recovery or mobility only; orange: form 3 with legs hard under
+    48 h, sleep 5–6 h or load 1.3–1.5: easy sessions only), then the planned session of the day, shortened to the time
+    available (not under 60 % of it), else another session of the week, else a support session. No plan: one hard
+    session a week at most. The long outing never goes above the plan's (or the longest recent one + 10 %). Always an
+    alternative of another kind, and why in plain words.
+  - **Weather** (`server/coach/weather.py`): [Open-Meteo](https://open-meteo.com/), no key, cached one hour; only a
+    position rounded to 0.1° (about 10 km) is sent and kept, never logged nor given to the model. Storm, freezing rain
+    or ice: no outing; heavy rain or gusts: indoor when possible; night: needs a head torch. Without a position or
+    without an answer, the card gives an outdoor and an indoor version. The weather is credited under the card.
+  - **Sleep**: from Garmin when connected (last night), else ignored.
+  - **Log** (`coach_recos`): inputs (never the position), level, session, alternative, reasons, choice (**Je la fais**,
+    **L'alternative**, **Autre chose**: a new proposal of another kind, **Repos**), the activity, RPE and pain after the
+    session, rules version. After a chosen running or cycling session is imported, the card asks the RPE (it goes on the
+    activity, where the plan's adaptation reads it) and any pain (prefilled in the next two days).
+    `GET /api/coach/journal` gives the share of sessions followed and the felt minus planned RPE.
+  - API: `GET|POST /api/coach/today`, `POST /api/coach/today/{id}/choice`, `POST /api/coach/today/{id}/feedback`,
+    `PUT /api/coach/profile` (`coach_profile`: equipment and rounded position).
 
 ## Running
 

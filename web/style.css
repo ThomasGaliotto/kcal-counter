@@ -718,3 +718,24 @@ body.reviewing .gaps { display: none; }
 .change .link { font-size: 13px; padding: 4px 0 0; }
 .plan-warn { color: var(--warn); font-size: 13px; margin: 0 0 8px; }
 .coach-act { cursor: pointer; }
+
+/* Session of the day (Jour screen) */
+.today-coach { margin: 0 0 14px; display: flex; flex-direction: column; gap: 6px; }
+.today-coach .hint { margin: 4px 0 0; }
+.today-coach .chips { flex-wrap: wrap; margin-top: 4px; }
+.today-coach .chip { cursor: pointer; color: var(--text); }
+.today-coach .link { align-self: flex-start; }
+.today-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.today-head .level { font-size: 13px; font-weight: 600; }
+.today-more { display: flex; flex-direction: column; gap: 4px; }
+.today-more textarea { width: 100%; box-sizing: border-box; margin-top: 6px; }
+.today-go { margin-top: 8px; }
+.today-main { display: flex; flex-direction: column; gap: 4px; text-align: left; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 12px; padding: 10px 12px; color: var(--text); cursor: pointer; }
+.today-main span { font-size: 13px; color: var(--muted); }
+.today-why, .today-advice { margin: 2px 0; font-size: 14px; }
+.today-advice { color: var(--warn); font-weight: 600; }
+.today-weather p { margin: 2px 0; font-size: 14px; }
+.today-weather .credit { font-size: 12px; color: var(--muted); }
+.today-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.today-actions button { flex: 1 1 40%; padding: 10px; border-radius: 10px; }
