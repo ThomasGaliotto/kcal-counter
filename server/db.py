@@ -323,6 +323,37 @@ def db() -> sqlite3.Connection:
             data TEXT NOT NULL,                -- JSON: reasons, limiting factor, projection, alternative
             rules_version TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS coach_nutrition (  -- targets of each day with the coach on, kept for the past days
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            day TEXT NOT NULL,
+            kcal_base REAL,                    -- expenditure used (projected, then measured)
+            kcal_session REAL NOT NULL,        -- planned session not done yet
+            kcal_total REAL,
+            balance REAL NOT NULL,             -- balance used after the safeguards
+            carbs_g INTEGER,
+            protein_g INTEGER,
+            state TEXT NOT NULL,               -- prevu | reel
+            reasons TEXT NOT NULL,             -- JSON
+            rules_version TEXT NOT NULL,
+            PRIMARY KEY (user_id, day)
+        );
+        CREATE TABLE IF NOT EXISTS coach_nutrition_profile (  -- health data: only with explicit consent
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            consent_at TEXT,
+            pregnant INTEGER NOT NULL DEFAULT 0,
+            eating_disorder INTEGER NOT NULL DEFAULT 0,
+            diabetes INTEGER NOT NULL DEFAULT 0,     -- or a treatment acting on blood sugar
+            fixed_excludes_sport INTEGER NOT NULL DEFAULT 0  -- fixed goal (no expenditure source) without sport
+        );
+        CREATE TABLE IF NOT EXISTS coach_fuel (     -- race fuelling plan
+            event_id INTEGER PRIMARY KEY REFERENCES coach_events(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            duration_s INTEGER,                -- None: estimated from the level
+            water_ml_h INTEGER NOT NULL DEFAULT 500,
+            aid TEXT NOT NULL DEFAULT '[]',    -- JSON: minutes of the known aid stations
+            tests TEXT NOT NULL DEFAULT '[]',  -- JSON: activity ids of the long outings it was tested on
+            updated_at TEXT NOT NULL
+        );
         """
     )
     if "remarks_enabled" not in _columns(conn, "coach_events"):

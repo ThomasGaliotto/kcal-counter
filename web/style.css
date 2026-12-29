@@ -739,3 +739,10 @@ body.reviewing .gaps { display: none; }
 .today-weather .credit { font-size: 12px; color: var(--muted); }
 .today-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .today-actions button { flex: 1 1 40%; padding: 10px; border-radius: 10px; }
+
+/* Nutrition tied to training (coach, brique 4) */
+.planned-line { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.coach-nutri { margin: 0 0 10px; }
+.coach-nutri p { margin: 4px 0 0; font-size: 14px; }
+.coach-nutrition p { margin: 0 0 8px; font-size: 14px; }
+.coach-nutrition .ce-actions { flex-wrap: wrap; }

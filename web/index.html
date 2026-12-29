@@ -300,6 +300,7 @@
           <div class="big"><span id="total">0</span> <small>kcal</small></div>
           <div class="bar"><div id="bar-fill"></div></div>
           <button id="goal-btn" class="sub link-like">sur <span id="goal">2000</span> visés</button>
+          <div id="planned-line" class="sub planned-line" hidden></div>
         </div>
         <div class="card" id="card-burned" hidden>
           <button class="info" type="button" data-info="burned" aria-label="Comment c'est calculé ?">i</button>
@@ -351,6 +352,8 @@
       <div id="pending-bar" class="pending-bar" hidden></div>
       <p id="energy-warn" class="hint warn-text" hidden></p>
 
+      <div id="coach-nutri" class="card coach-nutri" hidden></div>
+
       <div id="projection" class="card projection" hidden>
         <button class="info" type="button" data-info="projection" aria-label="Comment c'est calculé ?">i</button>
         <div class="card-label">Projection à minuit</div>
@@ -397,6 +400,10 @@
       <div id="coach-calendar" class="card plan-cal"></div>
       <div id="coach-week" class="card plan-week"></div>
       <div id="coach-changes" class="card plan-changes"></div>
+    </section>
+    <section class="recap-section">
+      <h2 class="recap-title">🍽️ Nutrition</h2>
+      <div id="coach-nutrition" class="card coach-nutrition"></div>
     </section>
     <section class="recap-section">
       <h2 class="recap-title">📈 Mon niveau</h2>

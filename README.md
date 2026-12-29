@@ -322,6 +322,40 @@ Each test uses an empty temporary database; Strava and Garmin answers are put in
     `GET /api/coach/journal` gives the share of sessions followed and the felt minus planned RPE.
   - API: `GET|POST /api/coach/today`, `POST /api/coach/today/{id}/choice`, `POST /api/coach/today/{id}/feedback`,
     `PUT /api/coach/profile` (`coach_profile`: equipment and rounded position).
+- Step 7 (brique 4, nutrition tied to training), only with the coach on; without it every goal stays as before:
+  - **Session expenditure** (`server/coach/nutrition.py`, pure): bike with power = kJ counted 1 for 1, running =
+    km-effort × weight, else by session type, always shown as an estimate. A planned session not done yet adds its
+    gross kcal in Strava mode, its net kcal (minus weight × hours) in Garmin mode, and in fixed-goal mode only if the
+    user says the fixed goal excludes sport. The planned session is the one chosen on the Séance du jour card, else
+    the plan's; it drops to 0 as soon as an activity of its sport is imported that day (counted once). The Jour screen
+    shows « dont +X kcal séance prévue » from 100 kcal.
+  - **One calculation** (`server/targets.py` + `server/coach/nutriday.py`): the Jour screen and the Récap (`/api/week`)
+    give the same goal. Each day's targets are kept (`coach_nutrition`), so a later change of settings doesn't change
+    how past days are judged.
+  - **Safeguards**: deficit at most 500 kcal or 15 % of the day's expenditure (the reason and a recomputed date for
+    the weight goal are shown; `users.balance_goal` is never written); no deficit the day before and the day of a key
+    or long session, in the taper, the race week and the recovery; the goal never under the estimated resting
+    metabolism. Under 18 (from the birth year), pregnancy or an eating disorder: no deficit and no calorie target shown.
+    Eating under the resting metabolism on 3 complete days of 7, or losing more than 1 % of the weight a week: the
+    figures are removed and a health professional suggested. Diabetes or a treatment acting on blood sugar: no carbs
+    advice. Days with an incomplete log conclude nothing.
+  - **Carbs** (ACSM / Academy of Nutrition and Dietetics / Dietitians of Canada, 2016): 3–5 g/kg on a rest or easy
+    day, 5–7 for about 1 h moderate, 6–10 for 1–3 h; the bottom of the range, the next day's range the day before a key
+    or long session. Carbs are what's left after protein and 30 % fat; under the session's target, fat goes down to
+    20 % of the calories at least. A goal set by hand wins, the gap is said. Messages like « Demain: 2 h de vélo. Vise
+    420 g de glucides sur la journée, puis 30 à 60 g par heure pendant la sortie. »; their figures come from the rules,
+    not from a model.
+  - **Nutrition → session**: eating more than the maximum deficit under the expenditure on each of the last 3 days
+    (with at least 5 complete days out of 7) makes the session of the day easy, and says why.
+  - **Fuelling** (🍌 on each race, `coach_fuel`): from the estimated duration (target time, else the level), carbs per
+    hour (30–60 g/h, 60 up to 90 g/h beyond 2 h 30), water 500 ml/h adjustable from 400 to 800 and never beyond thirst,
+    per 30 min and between known aid stations, and the long outings it was tested on (3 advised; nothing new on race day).
+  - **Health data**: kept only with explicit consent (`coach_nutrition_profile`), exportable (JSON) and erasable.
+  - API: `GET /api/targets` (adds `coach`, `planned`, `carbs`, `messages`, `hide_numbers` with the coach on),
+    `GET|PUT /api/coach/nutrition/profile`, `GET /api/coach/nutrition/export`, `DELETE /api/coach/nutrition`,
+    `GET|PUT /api/coach/events/{id}/fuel`, `POST /api/coach/events/{id}/fuel/tests`.
+  - Limits: the expenditures are estimates, above all without a power meter; before opening the app to other people,
+    have the safeguards read by a sports dietitian.
 
 ## Running
 

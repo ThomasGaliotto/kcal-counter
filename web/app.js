@@ -105,10 +105,12 @@ async function loadDay() {
   if (shownDay !== day) return;
   const kcal_goal = targets ? targets.kcal_goal
     : model ? Math.max(0, Math.round(model.projected + me.balance_goal)) : me.kcal_goal;
-  $("goal").textContent = fmt(kcal_goal);
+  const hideGoal = !!targets?.hide_numbers; // coach safeguards: no calorie target shown (web/coach.js)
+  $("goal").textContent = hideGoal ? "—" : fmt(kcal_goal);
   $("total").textContent = fmt(eaten);
   const fill = $("bar-fill");
-  fill.style.width = Math.min(100, (eaten / kcal_goal) * 100) + "%";
+  fill.style.width = hideGoal ? "0%" : Math.min(100, (eaten / kcal_goal) * 100) + "%";
+  if (typeof renderCoachNutri === "function") renderCoachNutri(targets?.coach ? targets : null);
   fill.classList.toggle("over", eaten > kcal_goal);
 
   // ----- "Burned" card and projection

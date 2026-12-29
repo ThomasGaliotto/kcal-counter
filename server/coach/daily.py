@@ -94,7 +94,15 @@ def context(conn, user, now: datetime, prof: dict) -> dict:
             "load_ratio": load.summary(acts, today, pctx["hrmax"], planned_type)["global"]["ratio"],
             "sleep_h": sleep_hours(user["id"], today), "weather": w, "week_done": {"renfo": int(renfo)},
             "hard_7d": any(hard(a) for a in recent), "long_cap": long_cap, "_days": pctx["days"],
-            "_has_position": prof["lat"] is not None}
+            "_has_position": prof["lat"] is not None, "low_energy": _low_energy(conn, user, today)}
+
+
+def _low_energy(conn, user, today: date) -> bool:
+    """Nutrition -> session (brique 4): eating far under the expenditure for 3 days lightens the session."""
+    if user["energy_source"] == "none":
+        return False
+    from . import nutriday, nutrition
+    return nutrition.low_energy(nutriday._history(conn, user, today), today)
 
 
 def defaults(conn, user, today: date) -> dict:
@@ -137,7 +145,7 @@ def recommend(conn, user, inp: dict, now: datetime) -> dict:
     w = ctx["weather"]
     logged = {**decision_in, "sleep_h": ctx["sleep_h"], "load_ratio": ctx["load_ratio"],
               "last_legs_hard": str(ctx["last_legs_hard"]) if ctx["last_legs_hard"] else None,
-              "phase": (ctx["plan"] or {}).get("phase"),
+              "phase": (ctx["plan"] or {}).get("phase"), "low_energy": ctx["low_energy"],
               "weather": {k: w[k] for k in ("text", "temp_c", "feels_c", "rain_mmh", "gust_kmh", "thunder", "ice", "night")} if w else None}
     today = now.date()
     cur = latest(conn, user["id"], today)

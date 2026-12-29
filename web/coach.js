@@ -21,6 +21,7 @@ async function renderCoach() {
   renderCoachEvents().then(markRemarksSeen);
   renderCoachPlan();
   renderCoachHistory();
+  renderNutritionSettings();
 }
 
 // ---------- Level per sport (last 12 full weeks) and availability ----------
@@ -131,6 +132,11 @@ async function renderCoachEvents() {
       card.querySelector(".ce-verdict").textContent = "Épreuve passée.";
     }
     if (ev.follow_up) renderFollowUp(card.querySelector(".ce-follow"), ev);
+    if (v) {
+      const fuelBtn = Object.assign(document.createElement("button"), { type: "button", className: "link", textContent: "🍌 Ravitaillement" });
+      fuelBtn.onclick = () => fuelDialog(ev);
+      card.querySelector(".ce-actions").prepend(fuelBtn);
+    }
     card.querySelector(".ce-edit").onclick = () => editEvent(ev);
     card.querySelector(".ce-del").onclick = async () => {
       if (!(await confirmBox(`Supprimer l'objectif « ${ev.name} » ?`, { title: "Supprimer l'objectif" }))) return;
@@ -884,4 +890,120 @@ function drawFeedback(box, due) {
     box.append(w);
   };
   draw();
+}
+
+// ---------- Nutrition tied to training (brique 4) ----------
+// The figures come from server/coach/nutrition.py; they are estimates, said as such.
+function renderCoachNutri(t) {
+  const line = $("planned-line");
+  const show = t && !t.hide_numbers && t.planned_kcal >= 100; // a change under 100 kcal isn't shown
+  line.hidden = !show;
+  if (show) {
+    const what = (t.planned || []).map((s) => `${mins(s.minutes)} de ${s.sport === "mtb" ? "vélo" : s.sport === "trail" ? "course" : s.sport}`).join(", ");
+    line.textContent = `dont +${fmt(t.planned_kcal)} kcal séance prévue${what ? ` (${what})` : ""}, estimation`;
+  }
+  const box = $("coach-nutri");
+  const lines = t ? [...(t.messages || []), ...(t.reasons || [])] : [];
+  box.hidden = !lines.length;
+  box.innerHTML = "";
+  if (!lines.length) return;
+  box.append(el("div", "card-label", "🍽️ Coach nutrition"));
+  for (const m of lines) box.append(el("p", null, m));
+}
+
+async function renderNutritionSettings() {
+  const box = $("coach-nutrition");
+  let p;
+  try {
+    p = await api("/api/coach/nutrition/profile");
+  } catch (err) {
+    box.textContent = err.message;
+    return;
+  }
+  box.innerHTML = "";
+  box.append(el("p", "hint", "Avec le coach, l'objectif du jour inclut la séance prévue (estimation) et le déficit est limité " +
+    "à 500 kcal ou 15 % de ta dépense, sans déficit la veille et le jour d'une séance clé ou longue, en affûtage et la semaine de l'épreuve."));
+  const health = [p.pregnant && "grossesse", p.eating_disorder && "trouble alimentaire", p.diabetes && "diabète ou traitement de la glycémie"].filter(Boolean);
+  box.append(el("p", null, health.length ? `Santé: ${health.join(", ")}.` : "Aucune information de santé enregistrée."));
+  const row = el("div", "ce-actions");
+  const b = (text, fn) => { const x = el("button", "link", text); x.type = "button"; x.onclick = fn; row.append(x); };
+  b("Modifier", () => nutritionDialog(p));
+  b("Exporter mes données", exportNutrition);
+  b("Supprimer mes données nutrition", async () => {
+    if (!(await confirmBox("Supprimer tes informations de santé et l'historique des objectifs du coach ?", { title: "Supprimer" }))) return;
+    await api("/api/coach/nutrition", { method: "DELETE" });
+    renderNutritionSettings();
+    if (tab === "day") loadDay();
+  });
+  box.append(row);
+}
+
+function nutritionDialog(p) {
+  const yesNo = [{ value: true, label: "Oui" }, { value: false, label: "Non" }];
+  const fields = [];
+  if (me.energy_source === "none") {
+    fields.push({ key: "fixed_excludes_sport", type: "choice", label: "Ton objectif fixe exclut-il le sport ? (Oui: le coach ajoute la séance prévue)", value: p.fixed_excludes_sport, options: yesNo });
+  }
+  fields.push({ key: "n", type: "note", label: "Ces informations de santé servent uniquement à retirer les déficits ou les consignes de glucides. Elles restent sur ce serveur, tu peux les exporter ou les supprimer." },
+    { key: "consent", type: "choice", label: "J'accepte que le coach enregistre ces informations", value: !!p.consent_at, options: yesNo },
+    { key: "pregnant", type: "choice", label: "Grossesse", value: p.pregnant, options: yesNo },
+    { key: "eating_disorder", type: "choice", label: "Trouble alimentaire (actuel ou passé)", value: p.eating_disorder, options: yesNo },
+    { key: "diabetes", type: "choice", label: "Diabète ou traitement qui agit sur la glycémie", value: p.diabetes, options: yesNo });
+  ask({
+    title: "Nutrition et santé", fields, submit: "Enregistrer",
+    onChange: (ui) => { for (const k of ["pregnant", "eating_disorder", "diabetes"]) ui[k].label.hidden = !ui.consent.get(); },
+    onSubmit: async (v) => {
+      await api("/api/coach/nutrition/profile", jsonPut({ fixed_excludes_sport: p.fixed_excludes_sport, ...v,
+        pregnant: v.consent && v.pregnant, eating_disorder: v.consent && v.eating_disorder, diabetes: v.consent && v.diabetes }));
+      renderNutritionSettings();
+    },
+  });
+}
+
+async function exportNutrition() {
+  const data = await api("/api/coach/nutrition/export");
+  const a = Object.assign(document.createElement("a"), {
+    href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" })),
+    download: "kcal-coach-nutrition.json",
+  });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function fuelDialog(ev) {
+  let f;
+  try {
+    f = await api(`/api/coach/events/${ev.id}/fuel`);
+  } catch (err) {
+    return notice(err.message);
+  }
+  const fields = [];
+  const head = f.carbs_ok
+    ? (f.carbs_gh ? `Pendant l'épreuve: ${f.text}, soit ${fmt(f.carbs_total_g)} g de glucides au total.` : "Effort court: pas de glucides nécessaires pendant.")
+    : "Glucides: vois avec ton médecin (diabète ou traitement de la glycémie).";
+  fields.push({ key: "h", type: "note", label: `${head} Eau: ${fmt(f.water_ml_h)} ml par heure (${frNum(f.water_total_ml / 1000)} l), à ajuster à la soif: ne bois pas au-delà.` });
+  if (f.legs.length > 1) {
+    fields.push({ key: "legs", type: "note", label: "Entre les ravitaillements: " + f.legs.map((l) =>
+      `${mins(l.from_min)} → ${mins(l.to_min)}: ${f.carbs_gh ? `${l.carbs_g} g, ` : ""}${fmt(l.water_ml)} ml`).join(" · ") });
+  } else if (f.carbs_gh) {
+    fields.push({ key: "sl", type: "note", label: `Toutes les 30 min: environ ${f.slices[0].carbs_g} g de glucides et ${fmt(f.slices[0].water_ml)} ml d'eau.` });
+  }
+  fields.push({ key: "t", type: "note", label: `Testé sur ${f.tests.length} sortie${f.tests.length > 1 ? "s" : ""} longue${f.tests.length > 1 ? "s" : ""} sur ${f.tests_needed}. Le jour J, rien de nouveau.` },
+    { key: "duration", type: "number", label: `Durée estimée${f.duration_set ? "" : " (d'après ton niveau)"}`, unit: "min", min: 30, max: 2880, step: 1, value: Math.round(f.duration_s / 60) },
+    { key: "water", type: "number", label: "Eau par heure (400 à 800, selon la chaleur et ta soif)", unit: "ml", min: 400, max: 800, step: 50, value: f.water_ml_h },
+    { key: "aid", type: "text", label: "Ravitaillements connus, en minutes depuis le départ (ex. 60, 150)", value: f.aid_min.length ? f.aid_min.join(", ") : "aucun" });
+  const untested = f.long_outings.filter((a) => !f.tests.includes(a.id));
+  if (untested.length) {
+    fields.push({ key: "test", type: "choice", label: "J'ai testé ce plan sur:", value: null,
+      options: [{ value: null, label: "Rien" }, ...untested.slice(0, 3).map((a) => ({ value: a.id, label: `${dayMonth(a.start.slice(0, 10))} · ${hm(a.duration_s)}` }))] });
+  }
+  ask({
+    title: `🍌 Ravitaillement · ${ev.name}`, fields, submit: "Enregistrer",
+    onSubmit: async (v) => {
+      const aid = (v.aid.match(/\d+/g) || []).map(Number);
+      const dur = Math.round(v.duration) === Math.round(f.estimated_s / 60) && !f.duration_set ? null : Math.round(v.duration);
+      await api(`/api/coach/events/${ev.id}/fuel`, jsonPut({ duration_min: dur, water_ml_h: Math.round(v.water / 50) * 50, aid_min: aid }));
+      if (v.test) await api(`/api/coach/events/${ev.id}/fuel/tests`, jsonSend("POST", { activity_id: v.test }));
+    },
+  });
 }

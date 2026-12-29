@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from ..auth import current_user
 from ..db import db
 from ..limits import RateLimit
-from . import adapt, daily, engine, importer, library, load, plan, planner, rules, store, today as td
+from . import adapt, daily, engine, importer, library, load, nutriday, plan, planner, rules, store, today as td
 
 router = APIRouter(prefix="/api/coach")
 
@@ -546,3 +546,74 @@ async def parse_today(body: FreeText, user=Depends(current_user)):
     from ..app import _chat  # late import: app imports this router
     raw = await _chat({"role": "user", "content": daily.PARSE_PROMPT + body.text}, daily.PARSE_SCHEMA)
     return daily.clean_parsed(raw)
+
+
+# ---------- nutrition (brique 4) ----------
+class NutritionProfile(BaseModel):
+    consent: bool = False             # explicit consent to keep health data
+    pregnant: bool = False
+    eating_disorder: bool = False
+    diabetes: bool = False
+    fixed_excludes_sport: bool = False
+
+
+@router.get("/nutrition/profile")
+def get_nutrition_profile(user=Depends(current_user)):
+    with db() as conn:
+        return nutriday.profile(conn, user["id"])
+
+
+@router.put("/nutrition/profile")
+def put_nutrition_profile(body: NutritionProfile, user=Depends(current_user)):
+    if not body.consent and (body.pregnant or body.eating_disorder or body.diabetes):
+        raise HTTPException(422, "Ton accord est nécessaire pour enregistrer une donnée de santé")
+    with db() as conn:
+        return nutriday.set_profile(conn, user["id"], body.model_dump())
+
+
+@router.delete("/nutrition")
+def delete_nutrition(user=Depends(current_user)):
+    """Erases the nutrition profile (health data) and the kept daily targets."""
+    with db() as conn:
+        nutriday.delete_data(conn, user["id"])
+    return {"ok": True}
+
+
+@router.get("/nutrition/export")
+def export_nutrition(user=Depends(current_user)):
+    with db() as conn:
+        return nutriday.export(conn, user["id"])
+
+
+class Fuel(BaseModel):
+    duration_min: int | None = Field(None, ge=30, le=48 * 60)  # None: estimated from the level
+    water_ml_h: int = Field(500, ge=400, le=800)
+    aid_min: list[int] = Field(default_factory=list, max_length=30)
+
+
+def _fuel(fn, user, *args):
+    with db() as conn:
+        try:
+            return fn(conn, user, *args)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+
+@router.get("/events/{event_id}/fuel")
+def get_fuel(event_id: int, user=Depends(current_user)):
+    return _fuel(nutriday.fuel, user, event_id)
+
+
+@router.put("/events/{event_id}/fuel")
+def put_fuel(event_id: int, body: Fuel, user=Depends(current_user)):
+    return _fuel(nutriday.set_fuel, user, event_id, body.duration_min * 60 if body.duration_min else None,
+                 body.water_ml_h, [m for m in body.aid_min if m > 0])
+
+
+class FuelTest(BaseModel):
+    activity_id: int
+
+
+@router.post("/events/{event_id}/fuel/tests")
+def add_fuel_test(event_id: int, body: FuelTest, user=Depends(current_user)):
+    return _fuel(nutriday.add_test, user, event_id, body.activity_id)

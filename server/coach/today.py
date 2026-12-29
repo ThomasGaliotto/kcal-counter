@@ -53,6 +53,9 @@ def level(inp: dict, ctx: dict) -> tuple[str, list[str]]:
         orange.append(f"Sommeil court ({_h(sleep)}): séance facile.")
     if load is not None and rules.LOAD_WATCH < load <= rules.LOAD_HIGH:
         orange.append(f"Charge des 7 derniers jours {_r(load)} fois ta moyenne: séance facile.")
+    if ctx.get("low_energy"):
+        orange.append("Séance allégée: tu manges nettement moins que ta dépense depuis 3 jours, "
+                      "je remplace l'intensité par du facile.")
     if red:
         return "rouge", red
     if orange:
