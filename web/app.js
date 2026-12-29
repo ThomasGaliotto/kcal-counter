@@ -74,7 +74,7 @@ async function api(path, opts) {
 }
 
 // ---------- Daily log ----------
-async function loadDay() {
+async function loadDay({ keepToday = false } = {}) {
   if (tab === "day") $("day-label").textContent = dayLabel(day);
   $("next").disabled = day >= todayISO();
   const { water_goal } = me;
@@ -127,7 +127,8 @@ async function loadDay() {
   renderGoalCard();
   renderStreak();
   renderGaps(shownDay);
-  if (typeof renderToday === "function") renderToday(shownDay); // web/coach.js, only today with the coach on
+  // web/coach.js, only today with the coach on; keepToday: the card already shows the latest state
+  if (typeof renderToday === "function" && !keepToday) renderToday(shownDay);
 
   // ----- Protein
   const pGoal = targets ? targets.protein_g : proteinGoal();

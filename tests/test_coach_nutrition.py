@@ -284,10 +284,35 @@ def test_chosen_session_replaces_the_plan(client, coach_user):
     import json
     plan_today([(TODAY, "trail_seuil", "trail", 50, "cle")])
     s = {"type": "mtb_endurance", "name": "Endurance à vélo", "sport": "mtb", "categorie": "endurance", "minutes": 90,
-         "where": "exterieur", "elevation_m": None, "planned_id": None}
+         "where": "exterieur", "elevation_m": None, "planned_id": None,
+           "structure": "En aisance.", "intensity": "facile", "zones": []}
     with dbmod.db() as conn:
         conn.execute("INSERT INTO coach_recos (user_id, day, created_at, inputs, level, main, reasons, choice, "
                      "rules_version) VALUES (1, ?, ?, '{}', 'vert', ?, '{}', 'main', 'v1')",
                      (TODAY.isoformat(), f"{TODAY}T08:00:00", json.dumps(s)))
     t = targets(client)
     assert t["planned"][0]["sport"] == "mtb" and t["messages"][0].startswith("Aujourd'hui: 1 h 30 de vélo.")
+
+
+def test_changing_mind_updates_the_advice(client, coach_user):
+    import json
+    plan_today([(TODAY, "trail_seuil", "trail", 50, "cle")])
+    ride = {"type": "mtb_endurance", "name": "Endurance à vélo", "sport": "mtb", "categorie": "endurance", "minutes": 90,
+            "where": "exterieur", "elevation_m": None, "planned_id": None,
+            "structure": "En aisance.", "intensity": "facile", "zones": []}
+    run = {"type": "trail_recup", "name": "Footing de récupération", "sport": "trail", "categorie": "recuperation",
+           "minutes": 40, "where": "exterieur", "elevation_m": None, "planned_id": None,
+           "structure": "En aisance.", "intensity": "facile", "zones": []}
+    reasons = json.dumps({"reasons": [], "weather": None, "advice": [], "indoor_version": None})
+    with dbmod.db() as conn:
+        rid = conn.execute("INSERT INTO coach_recos (user_id, day, created_at, inputs, level, main, alternative, reasons, "
+                           "rules_version) VALUES (1, ?, ?, '{}', 'vert', ?, ?, ?, 'v1')",
+                           (TODAY.isoformat(), f"{TODAY}T08:00:00", json.dumps(ride), json.dumps(run), reasons)).lastrowid
+    seen = []
+    for choice in ("main", "alternative", "repos", "main"):
+        r = client.post(f"/api/coach/today/{rid}/choice", json={"choice": choice})
+        assert r.status_code == 200, r.text
+        t = targets(client)
+        seen.append((choice, [p["sport"] for p in t["planned"]], t["planned_kcal"]))
+    assert seen[0][1] == ["mtb"] and seen[1][1] == ["trail"] and seen[2][1:] == ([], 0)
+    assert seen[3] == ("main", ["mtb"], seen[0][2]) and seen[0][2] != seen[1][2]

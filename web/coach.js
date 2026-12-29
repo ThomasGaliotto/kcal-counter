@@ -769,7 +769,7 @@ async function computeToday(btn) {
   } catch (err) {
     notice(err.message);
   }
-  drawToday();
+  drawToday();  refreshNutrition();
 }
 
 function sessionLine(s) {
@@ -832,6 +832,12 @@ async function chooseToday(id, choice) {
     notice(err.message);
   }
   drawToday();
+  refreshNutrition();
+}
+
+// The goal and the nutrition advice follow the session chosen (server/coach/nutriday.py): reload them, not the card
+function refreshNutrition() {
+  if (tab === "day") loadDay({ keepToday: true }).catch(() => {});
 }
 
 function drawChosen(box, r) {
