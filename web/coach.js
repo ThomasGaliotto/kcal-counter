@@ -19,6 +19,7 @@ const jsonPut = (body) => ({ method: "PUT", headers: { "Content-Type": "applicat
 async function renderCoach() {
   renderCoachLevel();
   renderCoachEvents().then(markRemarksSeen);
+  renderCoachPlan();
   renderCoachHistory();
 }
 
@@ -32,6 +33,7 @@ async function renderCoachLevel() {
     return;
   }
   coachAvail = data.availability;
+  coachDays = data.days || {};
   renderPause(data.pause);
   const box = $("coach-level");
   box.innerHTML = "";
@@ -58,18 +60,24 @@ async function renderCoachLevel() {
     ? `⏱️ Disponibilités: ${parts.join(" · ")} par semaine · modifier` : "⏱️ Indique tes disponibilités (heures par semaine)";
 }
 
+const WEEKDAYS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
+const DAY_DEFAULT = [75, 75, 75, 75, 75, 240, 240]; // minutes, as server/coach/rules.py
+let coachDays = {};
 $("coach-availability").onclick = () => ask({
   title: "⏱️ Disponibilités",
   fields: [
     { key: "note", type: "note", label: "Le temps que tu peux consacrer chaque semaine à chaque sport, au maximum. 0 si tu ne le pratiques pas." },
     { key: "trail", type: "number", label: "Course et trail", unit: "h / sem.", min: 0, max: 40, step: 0.5, value: coachAvail.trail ?? 0 },
     { key: "mtb", type: "number", label: "Vélo et VTT", unit: "h / sem.", min: 0, max: 40, step: 0.5, value: coachAvail.mtb ?? 0 },
+    { key: "note2", type: "note", label: "Et chaque jour, tous sports confondus (0 = jour de repos). Le plan place les séances dans ces créneaux." },
+    ...WEEKDAYS.map((name, k) => ({ key: `d${k}`, type: "number", label: name, unit: "h", min: 0, max: 24, step: 0.25,
+      value: frNum((coachDays[k] ?? DAY_DEFAULT[k]) / 60, 2) })),
   ],
   submit: "Enregistrer",
-  onSubmit: async ({ trail, mtb }) => {
-    await api("/api/coach/availability", jsonPut({ trail: trail || null, mtb: mtb || null }));
-    renderCoachLevel();
-    renderCoachEvents();
+  onSubmit: async (v) => {
+    await api("/api/coach/availability", jsonPut({ trail: v.trail || null, mtb: v.mtb || null }));
+    await api("/api/coach/days", jsonPut({ days: WEEKDAYS.map((_, k) => Math.round(v[`d${k}`] * 60)) }));
+    renderCoach();
   },
 });
 
@@ -327,7 +335,8 @@ async function renderCoachHistory() {
     row.innerHTML = "<div><b></b><small></small></div><span></span>";
     row.querySelector("b").textContent = a.name;
     row.querySelector("small").textContent = bits.join(" · ");
-    row.querySelector("span").textContent = when;
+    row.querySelector("span").textContent = when + (a.rpe ? ` · ressenti ${a.rpe}/10` : "");
+    row.onclick = () => askRpe(a.id, a.rpe, a.name);
     box.append(row);
   }
   if (acts.length > SHOWN) box.append(Object.assign(document.createElement("p"), {
@@ -355,3 +364,240 @@ $("coach-import-btn").onclick = async () => {
     btn.textContent = "Importer mes 12 dernières semaines";
   }
 };
+
+
+// ---------- Plan (brique 2): calendar, week, changes ----------
+const PHASE_NAME = { transition: "Transition", base: "Base", specifique: "Spécifique", affutage: "Affûtage",
+  recuperation: "Récupération", entretien: "Entretien" };
+const ROLE = { cle: "clé", soutien: "soutien", entretien: "entretien", epreuve: "épreuve" };
+const STATUS_S = { faite: "✓ faite", manquee: "manquée", adaptee: "déplacée" };
+const SPORT_ICON = { trail: "🏃", mtb: "🚵", renfo: "💪", mobilite: "🧘" };
+const dayShort = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric" });
+const dayMonth = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+const shiftWeek = (iso, k) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + 7 * k); return d.toISOString().slice(0, 10); };
+const mins = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? " " + String(m % 60).padStart(2, "0") : ""}` : `${m} min`);
+let planWeek = null;
+let planData = null;
+
+async function renderCoachPlan(week = planWeek) {
+  let data;
+  try {
+    data = await api("/api/coach/plan" + (week ? `?week=${week}` : ""));
+  } catch (err) {
+    $("coach-plan-section").hidden = false;
+    $("coach-plan-head").textContent = err.message;
+    return;
+  }
+  planData = data;
+  $("coach-plan-section").hidden = !data.plan;
+  if (!data.plan) return;
+  planWeek = data.week.monday;
+  renderPlanAlerts(data);
+  renderPlanHead(data);
+  renderCalendar(data);
+  renderWeek(data);
+  renderChanges(data);
+}
+
+function renderPlanAlerts(data) {
+  const box = $("coach-plan-alerts");
+  box.innerHTML = "";
+  if (data.proposed) {
+    const card = document.createElement("div");
+    card.className = "card plan-alert";
+    card.innerHTML = `<p><b>Le plan change</b> · <span></span></p><ul></ul>
+      <div class="row"><button class="primary" type="button">Appliquer</button><button type="button">Garder l'ancien</button></div>`;
+    card.querySelector("span").textContent = data.proposed.reason;
+    for (const p of data.proposed.phases.filter((p) => p.end >= data.today)) {
+      card.querySelector("ul").append(Object.assign(document.createElement("li"), {
+        textContent: `${p.label}${p.event ? " · " + p.event : ""}: ${dayMonth(p.start)} → ${dayMonth(p.end)}` }));
+    }
+    const [yes, no] = card.querySelectorAll(".row button");
+    yes.onclick = () => planAction("/api/coach/plan/confirm");
+    no.onclick = () => planAction("/api/coach/plan/reject");
+    box.append(card);
+  }
+  for (const c of data.plan.conflicts) {
+    const card = document.createElement("div");
+    card.className = "card plan-alert";
+    card.innerHTML = `<p></p><div class="row"></div>`;
+    card.querySelector("p").textContent = c.text;
+    for (const id of c.events) {
+      const ev = coachEvents.find((e) => e.id === id);
+      if (!ev) continue;
+      const b = Object.assign(document.createElement("button"), { type: "button", textContent: `« ${ev.name} » en B` });
+      b.onclick = async () => {
+        await api(`/api/coach/events/${id}/action`, jsonSend("POST", { action: "priority_B" }));
+        renderCoach();
+      };
+      card.querySelector(".row").append(b);
+    }
+    box.append(card);
+  }
+}
+
+function renderPlanHead(data) {
+  const box = $("coach-plan-head");
+  const ph = data.phase;
+  const loadG = data.load.global;
+  box.innerHTML = `<div class="ph-now"><p></p><small class="muted"></small></div><p class="plan-load"></p>`;
+  const p = box.querySelector(".ph-now p");
+  if (ph) {
+    const n = Math.floor((new Date(data.today) - new Date(ph.start)) / (7 * 86400000)) + 1;
+    p.innerHTML = `<span class="ph-dot ph-${ph.type}"></span><b></b>`;
+    p.querySelector("b").textContent = `${ph.label}${ph.sport ? " " + SPORT_SHORT[ph.sport].toLowerCase() : ""} · semaine ${n} sur ${ph.weeks}`;
+  }
+  box.querySelector("small").textContent = `version ${data.plan.version}`;
+  const l = box.querySelector(".plan-load");
+  if (loadG.ratio == null) {
+    l.textContent = "Charge: pas encore 4 semaines de données, le signal de hausse rapide est ignoré.";
+  } else {
+    l.className = `plan-load l-${loadG.signal}`;
+    l.innerHTML = `Charge des 7 derniers jours: <b>× ${frNum(loadG.ratio, 2)}</b> ta moyenne des 4 semaines` +
+      (loadG.signal === "ok" ? "." : loadG.signal === "alleger" ? ": hausse rapide, le plan s'allège." : ": hausse très rapide, pas de séance dure.") +
+      (data.load.estimated_share > 0.5 ? " <small>(ressenti surtout estimé: note-le sur tes séances)</small>" : "");
+  }
+  for (const w of data.plan.warnings) {
+    box.append(Object.assign(document.createElement("p"), { className: "plan-warn", textContent: `⚠️ ${w}` }));
+  }
+}
+
+function renderCalendar(data) {
+  const box = $("coach-calendar");
+  box.innerHTML = `<div class="cal-strip" role="list"></div><ul class="cal-legend"></ul>`;
+  const strip = box.querySelector(".cal-strip");
+  const thisMonday = data.calendar.find((w) => w.monday <= data.today && data.today < shiftWeek(w.monday, 1))?.monday;
+  for (const w of data.calendar) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `cal-week ph-${w.phase}` + (w.light ? " light" : "") + (w.monday === data.week.monday ? " sel" : "") +
+      (w.monday === thisMonday ? " now" : "") + (w.monday < thisMonday ? " past" : "");
+    const race = w.races.map((r) => r.name).join(", ");
+    b.title = `Semaine du ${dayMonth(w.monday)} · ${PHASE_NAME[w.phase]}${w.light ? " (allégée)" : ""} · ${mins(w.planned_min)} prévues` + (race ? ` · 🏁 ${race}` : "");
+    b.setAttribute("aria-label", b.title);
+    if (w.races.length) b.innerHTML = `<span class="flag">🏁</span>`;
+    b.onclick = () => renderCoachPlan(w.monday);
+    strip.append(b);
+  }
+  requestAnimationFrame(() => strip.querySelector(".sel")?.scrollIntoView({ inline: "center", block: "nearest" }));
+  const ul = box.querySelector(".cal-legend");
+  for (const p of data.phases) {
+    const li = document.createElement("li");
+    if (p.start <= data.week.monday && data.week.monday <= p.end) li.className = "cur";
+    li.innerHTML = `<span><span class="ph-dot ph-${p.type}"></span></span><span></span>`;
+    li.firstChild.append(`${p.label}${p.sport ? " " + SPORT_SHORT[p.sport].toLowerCase() : ""}${p.event && p.type === "affutage" ? " · " + p.event : ""}`);
+    li.lastChild.textContent = `${dayMonth(p.start)} → ${dayMonth(p.end)} · ${p.weeks} sem.`;
+    ul.append(li);
+  }
+  ul.append(Object.assign(document.createElement("li"), { className: "hint", textContent: "Cases pâles: semaines allégées. Touche une semaine pour la voir." }));
+}
+
+function renderWeek(data) {
+  const box = $("coach-week");
+  const w = data.week;
+  const first = data.calendar[0]?.monday, last = data.calendar.at(-1)?.monday;
+  const all = w.days.flatMap((d) => d.sessions).filter((s) => s.role !== "epreuve");
+  const planned = all.reduce((t, s) => t + s.minutes, 0);
+  const done = all.reduce((t, s) => t + (s.done?.minutes || 0), 0);
+  const dplus = all.filter((s) => s.sport === "trail").reduce((t, s) => t + (s.elevation_m || 0), 0);
+  box.innerHTML = `<div class="week-nav"><button type="button" aria-label="Semaine précédente">‹</button>
+    <b>Semaine du ${dayMonth(w.monday)}</b><button type="button" aria-label="Semaine suivante">›</button></div>
+    <p class="week-sum"></p><div class="days"></div>`;
+  box.querySelector(".week-sum").textContent = `Prévu ${mins(planned)}` + (dplus ? ` · ${fmt(dplus)} m D+` : "") +
+    (w.monday <= data.today ? ` · fait ${mins(done)}` : "");
+  const [prev, next] = box.querySelectorAll(".week-nav button");
+  prev.disabled = w.monday <= first;
+  next.disabled = w.monday >= last;
+  prev.onclick = () => renderCoachPlan(shiftWeek(w.monday, -1));
+  next.onclick = () => renderCoachPlan(shiftWeek(w.monday, 1));
+  const days = box.querySelector(".days");
+  for (const d of w.days) {
+    const row = document.createElement("div");
+    row.className = "plan-day" + (d.day === data.today ? " today" : "");
+    row.innerHTML = `<div class="pd-label"><b></b><small></small></div><div class="pd-list"></div>`;
+    row.querySelector("b").textContent = dayShort(d.day);
+    row.querySelector("small").textContent = d.max_min ? mins(d.max_min) + " dispo" : "repos";
+    const list = row.querySelector(".pd-list");
+    if (!d.sessions.length) list.append(Object.assign(document.createElement("span"), { className: "pd-rest", textContent: "Repos" }));
+    for (const s of d.sessions) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `ps st-${s.status}`;
+      b.innerHTML = `<div class="ps-top"><span class="ps-name"></span><span class="role r-${s.role}"></span></div>
+        <div class="ps-top"><span class="ps-meta"></span><span class="st s-${s.status}"></span></div>`;
+      b.querySelector(".ps-name").textContent = `${SPORT_ICON[s.sport] || ""} ${s.event || s.name}`;
+      b.querySelector(".role").textContent = ROLE[s.role];
+      const meta = [mins(s.minutes)];
+      if (s.elevation_m) meta.push(`${fmt(Math.round(s.elevation_m))} m D+`);
+      if (s.done) meta.push(`fait ${mins(s.done.minutes)}${s.done.km ? " · " + frNum(s.done.km) + " km" : ""}`);
+      if (s.note) meta.push(s.note);
+      b.querySelector(".ps-meta").textContent = meta.join(" · ");
+      b.querySelector(".st").textContent = STATUS_S[s.status] || "";
+      b.onclick = () => sessionDialog(s, d.day, data);
+      list.append(b);
+    }
+    days.append(row);
+  }
+}
+
+function sessionDialog(s, day, data) {
+  const fields = [{ key: "info", type: "note", label: `${s.structure} Intensité ${s.intensity}${s.indoor ? ", faisable en intérieur" : ""}.` }];
+  if (s.done) {
+    fields.push({ key: "rpe", type: "number", label: "Ressenti (1 très facile, 10 maximal)", min: 1, max: 10, step: 1, value: s.done.rpe ?? "" });
+    return ask({ title: `${s.name} · ${dayShort(day)}`, fields, submit: "Enregistrer le ressenti",
+      onSubmit: async ({ rpe }) => { await setRpe(s.done.id, rpe); renderCoachPlan(); } });
+  }
+  const movable = s.role !== "epreuve" && s.status !== "faite" && day >= data.today;
+  if (!movable) return ask({ title: `${s.name} · ${dayShort(day)}`, fields, submit: "OK", onSubmit: async () => {} });
+  const options = data.week.days.filter((d) => d.day >= data.today).map((d) => ({ value: d.day, label: dayShort(d.day) }));
+  fields.push({ key: "day", type: "choice", label: "Jour", value: day, options });
+  fields.push({ key: "hint", type: "note", label: "Le coach garde 48 h entre deux séances dures pour les jambes." });
+  ask({ title: `${s.name} · ${mins(s.minutes)}`, fields, submit: "Déplacer",
+    onSubmit: async ({ day: to }) => {
+      if (to === day) return;
+      await api(`/api/coach/plan/sessions/${s.id}/move`, jsonSend("POST", { day: to }));
+      renderCoachPlan();
+    } });
+}
+
+function renderChanges(data) {
+  const box = $("coach-changes");
+  box.innerHTML = "<h3>Changements</h3>";
+  data.changes.slice(0, 6).forEach((c, i) => {
+    const row = document.createElement("div");
+    row.className = "change";
+    row.innerHTML = "<span></span><small></small>";
+    row.firstChild.textContent = c.reason;
+    row.querySelector("small").textContent = `${sinceText(c.created_at)} · version ${c.version}` +
+      (c.status === "rejected" ? " · refusé" : "");
+    if (i === 0 && data.plan.undoable && c.version === data.plan.version) {
+      const b = Object.assign(document.createElement("button"), { type: "button", className: "link", textContent: "Annuler ce changement" });
+      b.onclick = () => planAction("/api/coach/plan/undo");
+      row.append(b);
+    }
+    box.append(row);
+  });
+}
+
+async function planAction(url) {
+  try {
+    await api(url, { method: "POST" });
+  } catch (err) {
+    notice(err.message);
+  }
+  renderCoachPlan();
+  renderCoachEvents();
+}
+
+async function setRpe(id, rpe) {
+  await api(`/api/coach/activities/${id}`, jsonSend("PATCH", { rpe }));
+}
+function askRpe(id, value, name) {
+  ask({
+    title: `Ressenti · ${name}`,
+    fields: [{ key: "rpe", type: "number", label: "De 1 (très facile) à 10 (maximal)", min: 1, max: 10, step: 1, value: value ?? "" },
+      { key: "n", type: "note", label: "Sert à mesurer ta charge d'entraînement. Sans lui, le coach l'estime par la fréquence cardiaque." }],
+    submit: "Enregistrer",
+    onSubmit: async ({ rpe }) => { await setRpe(id, rpe); renderCoachHistory(); renderCoachPlan(); },
+  });
+}

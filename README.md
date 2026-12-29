@@ -267,6 +267,37 @@ Each test uses an empty temporary database; Strava and Garmin answers are put in
   resuming replans every race from the real level. Remarks can be turned off per race; the status stays visible.
   API: `GET /api/coach/notifications`, `POST /api/coach/remarks/seen`, `PATCH /api/coach/events/{id}`,
   `POST /api/coach/events/{id}/action`, `POST /api/coach/pause`, `POST /api/coach/pause/end`.
+- Step 5 (brique 2, multi-race plan), section **🗓️ Plan** of the Coach tab:
+  - **Library** (`server/coach/library.py`, versioned): running, cycling, strength and mobility sessions with duration
+    range, intensity, muscle zones, indoor or not (the home trainer never replaces MTB technique), expected RPE.
+  - **Phases** (`server/coach/plan.py`), backwards from each A race: taper 3 weeks, transition 6 weeks when the sport
+    changes, specific = min(10, 60 % of the rest), base = the rest, 2 recovery weeks after the race, then maintenance.
+    A short gap shortens the transition, then says the preparation is short; two A races too close: a conflict, and
+    the user picks which one becomes B. B: lighter week before, 3 to 7 easy days after; C: replaces the key session.
+  - **Weeks**: time per sport by phase (transition 50 → 80 %, base 75 %, specific 85 %, taper 90 %), +8 % a week
+    and +10 % for the long outing *per sport* (≤ 55 % of the week), every 4th week at 70 %, taper 75/55/35 %, about
+    80 % of the time easy, 48 h between sessions hard for the legs (strength included), trail D+ up to 60 % of the
+    race's in the specific phase. Sessions are placed within the **time per weekday** (availability dialog; default
+    1 h 15 on weekdays, 4 h on weekends) and the weekly hours per sport.
+  - **Load** (`server/coach/load.py`): minutes × RPE (entered on an activity, else from the heart rate with 220 − age,
+    else from the session type, marked as estimated), per muscle zone too; 7-day load / weekly mean of 28 days:
+    above 1.3 the week is lightened, above 1.5 no hard session for 3 days; ignored under 28 days of data.
+  - **Adaptation** (`server/coach/adapt.py`, `planner.py`): activities are matched to the planned sessions (done,
+    missed). A missed key session moves within the week when 48 h allow it, else it is given up; a missed week restarts
+    at 80 % of the last real volume (60 % after 2 weeks or more), never above what was planned; two sessions felt
+    2 RPE points harder than planned: next week −15 %; an unplanned activity lightens the 3 following days; back from
+    a pause, no intensity for 7 days. Recalculated on the first visit of each week and after each change; days
+    before today never change, and a recalculation without new data makes no new version.
+  - **Versions** (`coach_plans`, `coach_phases`, `coach_planned`): each change shows its reason and can be undone; a
+    change of phases (race added, changed, removed) waits for **Appliquer** / **Garder l'ancien**.
+  - **Verdict with several A races**: the second one's progression starts after the first one's recovery, from the
+    volume kept up in its sport (assumed stable until then). Follow-up remarks now use the plan's expected volume and
+    add two causes: not enough D+ in the specific phase (under 30 % of the race's, 2 weeks), not enough easy time
+    (under 65 % over 3 weeks, from entered or heart-rate RPE).
+  - Screens: calendar of the phases (pale = lighter week, 🏁 = race), the week (planned and done, tap a session to
+    move it or enter its RPE), the changes. API: `GET /api/coach/plan?week=`, `POST /api/coach/plan/sessions/{id}/move`,
+    `POST /api/coach/plan/undo|confirm|reject`, `PUT /api/coach/days`, `PATCH /api/coach/activities/{id}` (RPE),
+    `GET /api/coach/library`.
 
 ## Running
 

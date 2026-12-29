@@ -243,7 +243,7 @@ def follow_up(expected: dict[date, float], done: dict[date, float], today: date,
 SPORT_NAME = {"trail": "course", "mtb": "vélo"}
 
 
-def remark_text(name: str, sport: str, fu: dict, alt_km: float | None = None) -> str:
+def remark_text(name: str, sport: str, fu: dict, alt_km: float | None = None, causes: list[str] | None = None) -> str:
     """The race, the figures, the consequence, the next step. Never asks to make up for missed volume."""
     unit = rules.SPORTS[sport]["unit"]
     head = f"{name}: {STATUS_LABEL[fu['status']]}."
@@ -270,6 +270,11 @@ def remark_text(name: str, sport: str, fu: dict, alt_km: float | None = None) ->
         "compromis": ("Tu peux viser une distance d'environ " + fr(alt_km, 0) + " km, " if alt_km else "Tu peux ")
                      + "passer l'épreuve en priorité B ou C, ou choisir une autre date.",
     }[fu["status"]]
+    if causes and fu["status"] == "a_surveiller" and (fu["adherence"] is None or fu["adherence"] >= rules.ON_TRACK) \
+            and not fu["empty_weeks"]:
+        consequence, action = " ".join(causes), ""  # the volume is fine: the remark is about its content
+    elif causes:
+        fact = f"{fact} {' '.join(causes)}"
     return " ".join(x for x in (head, fact.strip(), consequence, action) if x)
 
 

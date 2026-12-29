@@ -1,7 +1,7 @@
 """Coach data in SQLite: activities and import status."""
 
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from . import importer
 
@@ -65,7 +65,7 @@ def activities(conn, user_id: int, since: str) -> list[dict]:
 # ---------- level, availability, events, verdicts ----------
 def all_activities(conn, user_id: int, since: str) -> list[dict]:
     return [dict(r) for r in conn.execute(
-        "SELECT sport, start, duration_s, distance_m, elevation_m, duplicate_of FROM activities "
+        "SELECT id, sport, sport_type, start, duration_s, distance_m, elevation_m, hr_avg, rpe, duplicate_of FROM activities "
         "WHERE user_id = ? AND start >= ?", (user_id, since)).fetchall()]
 
 
@@ -169,3 +169,100 @@ def unseen(conn, user_id: int) -> int:
 def mark_seen(conn, user_id: int) -> None:
     conn.execute("UPDATE coach_remarks SET seen_at = ? WHERE seen_at IS NULL AND event_id IN "
                  "(SELECT id FROM coach_events WHERE user_id = ?)", (datetime.now().isoformat(timespec="seconds"), user_id))
+
+
+# ---------- plan (brique 2): versions, phases, planned sessions, days ----------
+def days(conn, user_id: int) -> dict:
+    return {r["weekday"]: r["max_min"] for r in conn.execute("SELECT weekday, max_min FROM coach_days WHERE user_id = ?",
+                                                              (user_id,))}
+
+
+def set_days(conn, user_id: int, minutes: list) -> None:
+    """7 values, Monday first: minutes available that day (None = not given)."""
+    conn.execute("DELETE FROM coach_days WHERE user_id = ?", (user_id,))
+    if any(m is not None for m in minutes):
+        for k, m in enumerate(minutes):
+            conn.execute("INSERT INTO coach_days (user_id, weekday, max_min) VALUES (?, ?, ?)", (user_id, k, int(m or 0)))
+
+
+def _plan_row(r) -> dict | None:
+    return {**dict(r), "data": json.loads(r["data"])} if r else None
+
+
+def plan_version(conn, user_id: int, status: str = "active") -> dict | None:
+    return _plan_row(conn.execute("SELECT * FROM coach_plans WHERE user_id = ? AND status = ? ORDER BY version DESC LIMIT 1",
+                                  (user_id, status)).fetchone())
+
+
+def plan_before(conn, user_id: int, version: int) -> dict | None:
+    return _plan_row(conn.execute("SELECT * FROM coach_plans WHERE user_id = ? AND version < ? AND status = 'superseded' "
+                                  "ORDER BY version DESC LIMIT 1", (user_id, version)).fetchone())
+
+
+def plan_history(conn, user_id: int, limit: int = 12) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT id, version, created_at, reason, kind, status, week FROM coach_plans WHERE user_id = ? "
+        "ORDER BY version DESC LIMIT ?", (user_id, limit))]
+
+
+def phases_of(conn, plan_id: int) -> list[dict]:
+    rows = conn.execute("SELECT * FROM coach_phases WHERE plan_id = ? ORDER BY start, id", (plan_id,)).fetchall()
+    out, block = [], 0
+    for r in rows:
+        start, end = date.fromisoformat(r["start"]), date.fromisoformat(r["end"])
+        end_monday = end - timedelta(days=end.weekday())
+        out.append({"type": r["type"], "start": start, "end": end, "sport": r["sport"], "event_id": r["event_id"],
+                    "weeks": (end_monday - start).days // 7 + 1, "block": block})
+        if r["type"] == "recuperation":
+            block += 1
+    return out
+
+
+def planned(conn, plan_id: int) -> list[dict]:
+    return [{**dict(r), "day": date.fromisoformat(r["day"]), "minutes": round(r["duration_s"] / 60)}
+            for r in conn.execute("SELECT * FROM coach_planned WHERE plan_id = ? ORDER BY day, id", (plan_id,))]
+
+
+def save_plan(conn, user_id: int, kind: str, reason: str, status: str, week: str, data: dict, phase_list: list,
+              sessions: list, rules_version: str) -> int:
+    """A new version. Active: the previous active one is superseded; proposed: replaces a pending proposal."""
+    v = (conn.execute("SELECT MAX(version) FROM coach_plans WHERE user_id = ?", (user_id,)).fetchone()[0] or 0) + 1
+    if status == "active":
+        conn.execute("UPDATE coach_plans SET status = 'superseded' WHERE user_id = ? AND status IN ('active', 'proposed')",
+                     (user_id,))
+    else:
+        conn.execute("UPDATE coach_plans SET status = 'superseded' WHERE user_id = ? AND status = 'proposed'", (user_id,))
+    pid = conn.execute("INSERT INTO coach_plans (user_id, version, created_at, reason, kind, status, week, data, rules_version) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       (user_id, v, datetime.now().isoformat(timespec="seconds"), reason, kind, status, week,
+                        json.dumps(data), rules_version)).lastrowid
+    for p in phase_list:
+        conn.execute("INSERT INTO coach_phases (plan_id, event_id, type, start, end, sport) VALUES (?, ?, ?, ?, ?, ?)",
+                     (pid, p["event_id"], p["type"], str(p["start"]), str(p["end"]), p["sport"] or ""))
+    for s in sessions:
+        conn.execute("INSERT INTO coach_planned (plan_id, day, session_type, sport, duration_s, elevation_m, role, status, "
+                     "activity_id, event_id, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (pid, str(s["day"]), s["session_type"], s["sport"], int(s["minutes"] * 60), s.get("elevation_m"),
+                      s["role"], s.get("status") or "prevue", s.get("activity_id"), s.get("event_id"), s.get("note")))
+    return pid
+
+
+def set_plan_data(conn, plan_id: int, data: dict) -> None:
+    conn.execute("UPDATE coach_plans SET data = ? WHERE id = ?", (json.dumps(data), plan_id))
+
+
+def set_plan_status(conn, plan_id: int, status: str) -> None:
+    conn.execute("UPDATE coach_plans SET status = ? WHERE id = ?", (status, plan_id))
+
+
+def set_session_status(conn, session_id: int, status: str, activity_id: int | None) -> None:
+    conn.execute("UPDATE coach_planned SET status = ?, activity_id = ? WHERE id = ?", (status, activity_id, session_id))
+
+
+def pauses(conn, user_id: int) -> list[dict]:
+    return [dict(r) for r in conn.execute("SELECT * FROM coach_pauses WHERE user_id = ? ORDER BY start", (user_id,))]
+
+
+def set_rpe(conn, user_id: int, activity_id: int, rpe: int | None) -> bool:
+    return bool(conn.execute("UPDATE activities SET rpe = ? WHERE id = ? AND user_id = ?",
+                             (rpe, activity_id, user_id)).rowcount)

@@ -246,6 +246,49 @@ def db() -> sqlite3.Connection:
             start TEXT NOT NULL,
             end TEXT
         );
+        CREATE TABLE IF NOT EXISTS coach_days (    -- available time per weekday (0 = Monday), all sports
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            weekday INTEGER NOT NULL,
+            max_min INTEGER NOT NULL,
+            PRIMARY KEY (user_id, weekday)
+        );
+        CREATE TABLE IF NOT EXISTS coach_plans (   -- versions of the plan; a new version never changes past weeks
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            version INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            kind TEXT NOT NULL,                -- creation | monday | event | move | undo | ...
+            status TEXT NOT NULL,              -- active | proposed | superseded | rejected
+            week TEXT NOT NULL,                -- Monday it was computed for
+            data TEXT NOT NULL,                -- JSON: origin, overrides, conflicts, warnings
+            rules_version TEXT NOT NULL,
+            UNIQUE (user_id, version)
+        );
+        CREATE TABLE IF NOT EXISTS coach_phases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            plan_id INTEGER NOT NULL REFERENCES coach_plans(id) ON DELETE CASCADE,
+            event_id INTEGER REFERENCES coach_events(id) ON DELETE SET NULL,
+            type TEXT NOT NULL,                -- transition | base | specifique | affutage | recuperation | entretien
+            start TEXT NOT NULL,
+            end TEXT NOT NULL,
+            sport TEXT NOT NULL                -- dominant sport
+        );
+        CREATE TABLE IF NOT EXISTS coach_planned (  -- planned sessions of a plan version
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            plan_id INTEGER NOT NULL REFERENCES coach_plans(id) ON DELETE CASCADE,
+            day TEXT NOT NULL,
+            session_type TEXT NOT NULL,        -- id in server/coach/library.py
+            sport TEXT NOT NULL,
+            duration_s INTEGER NOT NULL,
+            elevation_m REAL,
+            role TEXT NOT NULL,                -- cle | soutien | entretien
+            status TEXT NOT NULL DEFAULT 'prevue',  -- prevue | faite | adaptee | manquee
+            activity_id INTEGER REFERENCES activities(id) ON DELETE SET NULL,
+            event_id INTEGER REFERENCES coach_events(id) ON DELETE SET NULL,
+            note TEXT
+        );
+        CREATE INDEX IF NOT EXISTS coach_planned_plan ON coach_planned (plan_id, day);
         CREATE TABLE IF NOT EXISTS coach_verdicts ( -- kept as history (never overwritten)
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             event_id INTEGER NOT NULL REFERENCES coach_events(id) ON DELETE CASCADE,

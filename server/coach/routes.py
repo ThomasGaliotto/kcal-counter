@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from ..auth import current_user
 from ..db import db
 from ..limits import RateLimit
-from . import engine, importer, rules, store
+from . import adapt, engine, importer, library, load, plan, planner, rules, store
 
 router = APIRouter(prefix="/api/coach")
 
@@ -93,7 +93,7 @@ def _shorter_km(ev: dict, v: dict) -> float | None:
     return round(km) if km < ev["distance_m"] / 1000 * 0.95 else None
 
 
-def _remark(conn, ev: dict, fu: dict, v: dict, today: date) -> dict | None:
+def _remark(conn, ev: dict, fu: dict, v: dict, today: date, causes: list[str] | None = None) -> dict | None:
     """This week's remark, created or updated; the last one otherwise. At most one per race and week;
     flagged on the Coach tab only when the status changed."""
     week = engine.this_monday(today).isoformat()
@@ -105,9 +105,48 @@ def _remark(conn, ev: dict, fu: dict, v: dict, today: date) -> dict | None:
         current = store.remark_of_week(conn, ev["id"], week)
         if fu["status"] != "dans_les_temps" or prev_status != "dans_les_temps" or current:
             store.put_remark(conn, ev["id"], week, fu["status"], fu["adherence"],
-                             engine.remark_text(ev["name"], ev["sport"], fu, _shorter_km(ev, v)),
+                             engine.remark_text(ev["name"], ev["sport"], fu, _shorter_km(ev, v), causes),
                              notify=fu["status"] != prev_status)
     return store.remark_of_week(conn, ev["id"], week) or store.last_remark(conn, ev["id"])
+
+
+def _verdict(level: dict, ev: dict, hours: float | None, today: date, phase_list: list, names: dict) -> dict:
+    """Brique 1 verdict; for an A race after another A race, the progression starts after the recovery of the
+    first one, from the volume kept up in this sport, assumed stable until then (brique 2, section 7)."""
+    race = date.fromisoformat(ev["day"])
+    start = plan.prep_start(phase_list, ev["id"]) if ev["priority"] == "A" and phase_list else None
+    if not start or start <= today:
+        return engine.verdict(level, {**ev, "day": race}, hours, today)
+    v = engine.verdict(level, {**ev, "day": race}, hours, start)
+    prev = next((p for p in phase_list if p["type"] == "recuperation" and p["end"] == start - timedelta(days=1)), None)
+    after = f", après la récupération de « {names[prev['event_id']]} »" if prev and prev["event_id"] in names else ""
+    v["reasons"].insert(1, f"Préparation comptée à partir du {adapt.day_text(start)}{after}: ton volume actuel "
+                           "est supposé entretenu jusque-là. Le verdict sera recalculé à ce moment.")
+    v["prep_start"] = start.isoformat()
+    return v
+
+
+def _causes(ev: dict, phase_list: list, acts: list, today: date, hrmax: int | None, on_track: bool) -> list[tuple]:
+    """Brique 2 remarks: not enough D+ in the specific phase, too much intensity."""
+    out = []
+    m = engine.this_monday(today)
+    if ev["sport"] == "trail" and ev["elevation_m"] and phase_list:
+        weeks = [m - timedelta(weeks=k) for k in range(1, rules.DPLUS_LOW_WEEKS + 1)]
+        phs = [plan.phase_of(phase_list, w) for w in weeks]
+        if all(p and p["type"] == "specifique" and p["event_id"] == ev["id"] for p in phs):
+            d = [sum(a["elevation_m"] or 0 for a in acts if a["sport"] == "trail" and not a.get("duplicate_of")
+                     and w <= datetime.fromisoformat(a["start"]).date() < w + timedelta(weeks=1)) for w in weeks]
+            if all(x < rules.DPLUS_LOW * ev["elevation_m"] for x in d):
+                head = "Volume correct, mais pas assez de D+" if on_track else "Pas assez de D+ non plus"
+                out.append(("dplus", f"{head}: {engine.fr(sum(d) / len(d), 0)} m par semaine ces 2 dernières semaines, "
+                                     f"pour {engine.fr(ev['elevation_m'], 0)} m le jour J. Mets du dénivelé dans ta sortie "
+                                     "longue et tes côtes."))
+    share = load.easy_share(acts, today, hrmax)
+    if share is not None and share < rules.EASY_REMARK:
+        out.append(("intensite", f"Intensité déséquilibrée: {round(share * 100)} % de ton temps en facile ces 3 "
+                                 "dernières semaines, pour environ 80 % visés. Ralentis tes sorties faciles: tu dois "
+                                 "pouvoir parler."))
+    return out
 
 
 def _with_verdicts(conn, user_id: int, today: date) -> list[dict]:
@@ -117,20 +156,36 @@ def _with_verdicts(conn, user_id: int, today: date) -> list[dict]:
     acts = store.all_activities(conn, user_id, importer.window_start(today).isoformat())
     done = {s: engine.realized(acts, s, today) for s in SPORTS}
     sync_ok, paused = _sync_ok(conn, user_id, today), bool(store.active_pause(conn, user_id))
+    cur = store.plan_version(conn, user_id)
+    phase_list = store.phases_of(conn, cur["id"]) if cur else []
+    eph = level["trail"]["effort_per_hour"] or rules.SPORTS["trail"]["effort_per_hour"]
+    birth = conn.execute("SELECT birth_year FROM users WHERE id = ?", (user_id,)).fetchone()[0]
+    hrmax = load.hr_max(birth, today)
+    evs = store.events(conn, user_id)
+    names = {e["id"]: e["name"] for e in evs}
     out = []
-    for ev in store.events(conn, user_id):
+    for ev in evs:
         race = date.fromisoformat(ev["day"])
         ev["verdict"] = ev["follow_up"] = ev["remark"] = None
         if race > today:
-            v = engine.verdict(level[ev["sport"]], {**ev, "day": race}, avail.get(ev["sport"]), today)
+            v = _verdict(level[ev["sport"]], ev, avail.get(ev["sport"]), today, phase_list, names)
             store.save_verdict(conn, ev["id"], bilan_ids[ev["sport"]], v)
             traj = store.trajectory(conn, ev["id"])
             if traj is None:  # race created before the follow-up existed
                 _new_trajectory(conn, ev, level[ev["sport"]], avail.get(ev["sport"]), v, today)
                 traj = store.trajectory(conn, ev["id"])
             expected, start_level = traj
+            if cur:  # the expected volume comes from the accepted plan
+                expected = {**expected, **(planner.expected_volume(conn, user_id, ev["sport"], eph) or {})}
             fu = engine.follow_up(expected, done[ev["sport"]], today, start_level, v["level"], sync_ok, paused)
-            ev.update(verdict=v, follow_up=fu, remark=_remark(conn, ev, fu, v, today))
+            causes = []
+            if fu["status"] not in ("en_pause", "synchro"):
+                causes = _causes(ev, phase_list, acts, today, hrmax,
+                                 fu["adherence"] is None or fu["adherence"] >= rules.ON_TRACK)
+                if causes and fu["status"] == "dans_les_temps":
+                    fu["status"] = "a_surveiller"
+            fu["causes"] = [c[0] for c in causes]
+            ev.update(verdict=v, follow_up=fu, remark=_remark(conn, ev, fu, v, today, [c[1] for c in causes]))
         ev["remarks_enabled"] = bool(ev["remarks_enabled"])
         out.append(ev)
     return out
@@ -154,7 +209,7 @@ def get_level(user=Depends(current_user)):
     today = date.today()
     with db() as conn:
         return {"level": _level(conn, user["id"], today), "availability": store.availability(conn, user["id"]),
-                "pause": store.active_pause(conn, user["id"]),
+                "pause": store.active_pause(conn, user["id"]), "days": store.days(conn, user["id"]),
                 "sync": store.sync_status(conn, user["id"]), "strava_connected": bool(user["strava_refresh"])}
 
 
@@ -168,6 +223,7 @@ def put_availability(body: Availability, user=Depends(current_user)):
     with db() as conn:
         for s in SPORTS:
             store.set_availability(conn, user["id"], s, getattr(body, s))
+        planner.changed(conn, user, date.today(), "Disponibilités modifiées.")
         return {"availability": store.availability(conn, user["id"]), "events": _with_verdicts(conn, user["id"], date.today())}
 
 
@@ -202,6 +258,7 @@ def create_event(body: Event, user=Depends(current_user)):
             (user["id"], body.name.strip(), body.sport, body.day.isoformat(), body.distance_km * 1000, body.elevation_m,
              body.target_time_s, body.priority, datetime.now().isoformat(timespec="seconds"))).lastrowid
         _replan(conn, user["id"], [eid], date.today())
+        planner.changed(conn, user, date.today(), f"Objectif ajouté: {body.name.strip()}.")
         evs = _with_verdicts(conn, user["id"], date.today())
     return {"event": next(e for e in evs if e["id"] == eid), "events": evs}
 
@@ -218,6 +275,7 @@ def update_event(event_id: int, body: Event, user=Depends(current_user)):
         if not cur.rowcount:
             raise HTTPException(404, "Objectif introuvable")
         _replan(conn, user["id"], [event_id], date.today())  # a changed race gets a new trajectory
+        planner.changed(conn, user, date.today(), f"Objectif modifié: {body.name.strip()}.")
         evs = _with_verdicts(conn, user["id"], date.today())
     return {"event": next(e for e in evs if e["id"] == event_id), "events": evs}
 
@@ -225,7 +283,10 @@ def update_event(event_id: int, body: Event, user=Depends(current_user)):
 @router.delete("/events/{event_id}")
 def delete_event(event_id: int, user=Depends(current_user)):
     with db() as conn:
+        name = conn.execute("SELECT name FROM coach_events WHERE id = ? AND user_id = ?", (event_id, user["id"])).fetchone()
         conn.execute("DELETE FROM coach_events WHERE id = ? AND user_id = ?", (event_id, user["id"]))
+        if name and store.plan_version(conn, user["id"]):
+            planner.changed(conn, user, date.today(), f"Objectif supprimé: {name[0]}.")
     return {"ok": True}
 
 
@@ -277,6 +338,8 @@ def event_action(event_id: int, body: Action, user=Depends(current_user)):
             _replan(conn, user["id"], [event_id], today)
         elif body.action.startswith("priority_"):
             conn.execute("UPDATE coach_events SET priority = ? WHERE id = ?", (body.action[-1], event_id))
+            if store.plan_version(conn, user["id"]):
+                planner.changed(conn, user, today, f"« {ev['name']} » passe en priorité {body.action[-1]}.")
         conn.execute("UPDATE coach_remarks SET action = ? WHERE event_id = ? AND week = ?",
                      (body.action, event_id, engine.this_monday(today).isoformat()))
         return {"events": _with_verdicts(conn, user["id"], today)}
@@ -301,6 +364,90 @@ def end_pause(user=Depends(current_user)):
     """Back to training: the plans start again from the real level, nothing to catch up."""
     today = date.today()
     with db() as conn:
+        pause = store.active_pause(conn, user["id"])
         conn.execute("UPDATE coach_pauses SET end = ? WHERE user_id = ? AND end IS NULL", (today.isoformat(), user["id"]))
         _replan(conn, user["id"], None, today)
+        if pause:
+            planner.resumed(conn, user, today, pause)
         return {"pause": None, "events": _with_verdicts(conn, user["id"], today)}
+
+
+# ---------- plan (brique 2) ----------
+@router.get("/plan")
+def get_plan(week: date | None = None, user=Depends(current_user)):
+    """Calendar of the phases, one week of sessions (planned and done), the changes and the load."""
+    with db() as conn:
+        return planner.view(conn, user, date.today(), week)
+
+
+@router.get("/library")
+def get_library():
+    return {"version": library.VERSION, "sessions": library.SESSIONS}
+
+
+class Days(BaseModel):
+    days: list[int | None] = Field(min_length=7, max_length=7)  # minutes, Monday first; all None = not given
+
+
+@router.put("/days")
+def put_days(body: Days, user=Depends(current_user)):
+    if any(m is not None and not 0 <= m <= 24 * 60 for m in body.days):
+        raise HTTPException(422, "Durée de 0 à 24 h par jour")
+    with db() as conn:
+        store.set_days(conn, user["id"], body.days)
+        if store.plan_version(conn, user["id"]):
+            planner.changed(conn, user, date.today(), "Jours disponibles modifiés.")
+        return {"days": store.days(conn, user["id"])}
+
+
+class Move(BaseModel):
+    day: date
+
+
+@router.post("/plan/sessions/{session_id}/move")
+def move_session(session_id: int, body: Move, user=Depends(current_user)):
+    with db() as conn:
+        try:
+            planner.move(conn, user, date.today(), session_id, body.day)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return planner.view(conn, user, date.today(), body.day)
+
+
+def _plan_action(fn, user, *args):
+    with db() as conn:
+        try:
+            fn(conn, user, *args)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return planner.view(conn, user, date.today())
+
+
+@router.post("/plan/undo")
+def undo_change(user=Depends(current_user)):
+    return _plan_action(planner.undo, user, date.today())
+
+
+@router.post("/plan/confirm")
+def confirm_change(user=Depends(current_user)):
+    return _plan_action(planner.confirm, user, date.today())
+
+
+@router.post("/plan/reject")
+def reject_change(user=Depends(current_user)):
+    return _plan_action(lambda conn, u: planner.reject(conn, u), user)
+
+
+class Rpe(BaseModel):
+    rpe: int | None = Field(None, ge=1, le=10)
+
+
+@router.patch("/activities/{activity_id}")
+def set_rpe(activity_id: int, body: Rpe, user=Depends(current_user)):
+    """Perceived effort of an activity, 1 (very easy) to 10 (maximal): the load uses it instead of an estimate."""
+    with db() as conn:
+        if not store.set_rpe(conn, user["id"], activity_id, body.rpe):
+            raise HTTPException(404, "Activité introuvable")
+    return {"ok": True}
